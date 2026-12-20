@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1033" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Тайный Санта" />
+  <title>Тайный Санта 🎅</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎁</text></svg>" />
+  <style>
+    :root {
+      --bg: #0b1033;
+      --card: rgba(255, 255, 255, 0.08);
+      --line: rgba(255, 255, 255, 0.16);
+      --red: #e63946;
+      --gold: #ffd166;
+      --green: #06d6a0;
+      --text: #f4f6ff;
+      --muted: #aab3e0;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-user-select: none; user-select: none; overscroll-behavior: none;
+    }
+    body { position: fixed; inset: 0; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+    .screen {
+      position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+      padding: calc(20px + var(--safe-t)) 18px calc(20px + var(--safe-b)); overflow-y: auto;
+      background: radial-gradient(ellipse at 50% 0%, #26357d 0%, #0b1033 65%);
+    }
+    .screen.on { display: flex; }
+    .wrap { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 14px; margin: auto 0; }
+    h1 { margin: 0; font-size: 34px; line-height: 1.1; text-align: center; }
+    h2 { margin: 0; font-size: 22px; text-align: center; }
+    p { margin: 0; color: var(--muted); line-height: 1.45; text-align: center; }
+    .big-emoji { font-size: 72px; text-align: center; line-height: 1; filter: drop-shadow(0 6px 14px rgba(0,0,0,.4)); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+    .btn {
+      appearance: none; border: 0; border-radius: 16px; padding: 16px 18px; font-size: 18px; font-weight: 800;
+      color: #fff; background: linear-gradient(180deg, #ff5a67, #c8102e); box-shadow: 0 6px 0 #7d0a1d, 0 10px 24px rgba(0,0,0,.35);
+      cursor: pointer; width: 100%; transition: transform .08s, box-shadow .08s, opacity .2s; font-family: inherit;
+    }
+    .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #7d0a1d, 0 4px 10px rgba(0,0,0,.35); }
+    .btn.green { background: linear-gradient(180deg, #2ee6b0, #04a77c); box-shadow: 0 6px 0 #036a4f, 0 10px 24px rgba(0,0,0,.35); }
+    .btn.ghost { background: transparent; box-shadow: none; border: 1px solid var(--line); font-weight: 600; font-size: 15px; padding: 12px; color: var(--muted); }
+    .btn:disabled { opacity: .4; pointer-events: none; }
+    .row { display: flex; gap: 10px; }
+    .row > * { flex: 1; }
+    .room-tag { text-align: center; color: var(--muted); font-size: 14px; }
+    .room-tag b { color: var(--gold); letter-spacing: 1px; }
+    .steps { margin: 0; padding-left: 20px; color: var(--muted); line-height: 1.6; text-align: left; font-size: 15px; }
+
+    /* HUD игры с буквами */
+    .hud { position: fixed; left: 0; right: 0; top: 0; padding: calc(10px + var(--safe-t)) 12px 8px; display: none; flex-direction: column; gap: 8px; pointer-events: none; z-index: 5; }
+    .hud.on { display: flex; }
+    .hud > * { pointer-events: auto; }
+    .hud-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .hud-title { font-weight: 700; font-size: 15px; color: #dfe6ff; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
+    .pill { border: 1px solid var(--line); background: rgba(0,0,0,.35); color: #fff; border-radius: 999px; padding: 7px 12px; font-size: 14px; font-weight: 700; font-family: inherit; }
+    .namebar { display: flex; gap: 8px; align-items: stretch; }
+    .namebox {
+      flex: 1; min-height: 52px; border-radius: 14px; background: rgba(255,255,255,.12); border: 2px dashed rgba(255,255,255,.35);
+      display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 900; letter-spacing: 3px;
+      color: var(--gold); text-shadow: 0 2px 6px rgba(0,0,0,.5); overflow: hidden; white-space: nowrap; padding: 0 8px;
+    }
+    .namebox.empty { color: rgba(255,255,255,.45); font-size: 16px; letter-spacing: 0; font-weight: 600; }
+    .namebox.bump { animation: bump .25s; }
+    @keyframes bump { 50% { transform: scale(1.06); } }
+    .icon-btn { width: 56px; border-radius: 14px; border: 0; background: rgba(0,0,0,.4); color: #fff; font-size: 22px; font-family: inherit; }
+    .icon-btn:active { background: rgba(255,255,255,.2); }
+    .hud .btn { padding: 12px; font-size: 17px; }
+
+    /* Лобби */
+    .slots { display: flex; flex-direction: column; gap: 10px; }
+    .slot { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.06); border: 1px solid var(--line); font-size: 19px; font-weight: 700; }
+    .slot.me { border-color: var(--gold); background: rgba(255,209,102,.1); }
+    .slot.empty { color: var(--muted); font-weight: 500; border-style: dashed; }
+    .slot .av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; background: rgba(255,255,255,.1); flex: none; }
+    .slot .st { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--green); }
+    .slot .st.wait { color: var(--muted); }
+    .dots::after { content: ''; animation: dots 1.4s infinite; }
+    @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+    .progress { height: 10px; background: rgba(255,255,255,.1); border-radius: 99px; overflow: hidden; }
+    .progress > i { display: block; height: 100%; background: linear-gradient(90deg, var(--red), var(--gold)); width: 0; transition: width .5s; }
+
+    /* Результат */
+    .result-name {
+      font-size: 44px; font-weight: 900; text-align: center; color: var(--gold); letter-spacing: 2px; padding: 22px 10px;
+      border-radius: 18px; background: rgba(255,209,102,.1); border: 2px solid rgba(255,209,102,.5); text-shadow: 0 3px 12px rgba(0,0,0,.4);
+      transition: filter .3s; word-break: break-word;
+    }
+    .result-name.hidden { filter: blur(16px); }
+    .small { font-size: 13px; color: var(--muted); text-align: center; }
+    .link { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 13px; font-family: inherit; padding: 6px; cursor: pointer; }
+
+    .toast {
+      position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translateX(-50%) translateY(20px); opacity: 0;
+      background: rgba(20, 24, 60, .95); border: 1px solid var(--line); color: #fff; padding: 12px 18px; border-radius: 14px;
+      font-weight: 600; z-index: 50; transition: all .25s; max-width: 90vw; text-align: center; pointer-events: none;
+    }
+    .toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .back { position: fixed; top: calc(10px + var(--safe-t)); left: 10px; z-index: 6; display: none; }
+    .back.on { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- HUD мини-игры «имя» -->
+  <div class="hud" id="hudName">
+    <div class="hud-top">
+      <button class="pill" id="btnExit">✕</button>
+      <div class="hud-title">Сбей буквы своего имени</div>
+      <button class="pill" id="btnAlpha">RU</button>
+    </div>
+    <div class="namebar">
+      <div class="namebox empty" id="nameBox">твоё имя…</div>
+      <button class="icon-btn" id="btnBack" aria-label="Стереть">⌫</button>
+    </div>
+    <button class="btn green" id="btnReady" disabled>Я готов ✓</button>
+  </div>
+
+  <!-- HUD мини-игры «подарок» -->
+  <div class="hud" id="hudGift">
+    <div class="hud-top">
+      <button class="pill" id="btnGiftExit">✕</button>
+      <div class="hud-title">Разбей подарок — узнаешь, кому даришь</div>
+      <span style="width:34px"></span>
+    </div>
+  </div>
+
+  <!-- Старт -->
+  <section class="screen" id="scrWelcome">
+    <div class="wrap">
+      <div class="big-emoji">🎅</div>
+      <h1>Тайный Санта</h1>
+      <p>Игра на 4 человек. Без регистрации, почты и СМС — просто открой ссылку на телефоне.</p>
+      <div class="card">
+        <ol class="steps">
+          <li>Сбей рогаткой буквы своего имени и нажми «Я готов».</li>
+          <li>Дождись, пока соберутся все 4 игрока.</li>
+          <li>Разбей снежками подарок — внутри имя того, кому ты даришь.</li>
+        </ol>
+      </div>
+      <div class="room-tag">Комната: <b id="roomName">—</b></div>
+      <button class="btn" id="btnPlay">Играть 🎯</button>
+      <div class="row">
+        <button class="btn ghost" id="btnShare1">Позвать друзей</button>
+        <button class="btn ghost" id="btnNewRoom">Новая комната</button>
+      </div>
+      <p class="small" id="welcomeInfo"></p>
+    </div>
+  </section>
+
+  <!-- Комната заполнена / чужая -->
+  <section class="screen" id="scrFull">
+    <div class="wrap">
+      <div class="big-emoji">🚪</div>
+      <h2 id="fullTitle">Комната заполнена</h2>
+      <p id="fullText">В этой комнате уже 4 игрока.</p>
+      <button class="btn" id="btnFullNew">Создать новую комнату</button>
+      <button class="link" id="btnFullReset">Сбросить эту комнату</button>
+    </div>
+  </section>
+
+  <!-- Лобби -->
+  <section class="screen" id="scrLobby">
+    <div class="wrap">
+      <div class="big-emoji" id="lobbyEmoji">⏳</div>
+      <h2 id="lobbyTitle">Ждём игроков</h2>
+      <div class="progress"><i id="lobbyBar"></i></div>
+      <div class="slots" id="slots"></div>
+      <button class="btn" id="btnDraw" style="display:none">🎁 Узнать, кому я дарю</button>
+      <button class="btn green" id="btnShowAgain" style="display:none">Показать моего получателя</button>
+      <button class="btn ghost" id="btnShare2">Отправить ссылку друзьям</button>
+      <button class="link" id="btnLeave">Изменить имя / выйти</button>
+      <div class="room-tag">Комната: <b id="roomName2">—</b></div>
+      <button class="link" id="btnReset">Сбросить игру для всех</button>
+    </div>
+  </section>
+
+  <!-- Результат -->
+  <section class="screen" id="scrResult">
+    <div class="wrap">
+      <div class="big-emoji">🎁</div>
+      <h2>Ты Тайный Санта для…</h2>
+      <div class="result-name" id="resultName">…</div>
+      <p class="small">Нажми на имя, чтобы скрыть/показать. Никому не говори! 🤫</p>
+      <button class="btn green" id="btnResultOk">Готово</button>
+    </div>
+  </section>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="game.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "secret-santa",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Тайный Санта на 4 игрока с мини-играми на рогатке",
+  "scripts": {
+    "dev": "node dev-server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
