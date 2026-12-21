@@ -162,3 +162,23 @@ export function makeGift(color, ribbon) {
   return g;
 }
 
+
+// Мультяшный автомат для пингвинов
+export function makeAK() {
+  const g = new THREE.Group();
+  const metal = M(0x2b2d33), wood = M(0x9c5a2b);
+  mesh(new THREE.BoxGeometry(0.1, 0.13, 0.55), metal, 0, 0, 0.05, g);
+  const barrel = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), metal, 0, 0.03, 0.55, g);
+  barrel.rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(0.11, 0.1, 0.25), wood, 0, -0.01, 0.42, g);
+  mesh(new THREE.BoxGeometry(0.09, 0.14, 0.32), wood, 0, -0.04, -0.35, g);
+  const mag = mesh(new THREE.BoxGeometry(0.07, 0.26, 0.1), M(0xb5652a), 0, -0.17, 0.14, g);
+  mag.rotation.x = 0.35;
+  mesh(new THREE.BoxGeometry(0.05, 0.12, 0.06), wood, 0, -0.1, -0.12, g);
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+  flash.position.set(0, 0.03, 0.86);
+  flash.visible = false;
+  g.add(flash);
+  g.userData.flash = flash;
+  return g;
+}

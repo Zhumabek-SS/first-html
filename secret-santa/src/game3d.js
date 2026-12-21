@@ -1,6 +1,6 @@
 // 3D-игра «Олень против пингвинов». Собирается в game3d.bundle.js (npm run bundle).
 import * as THREE from 'three';
-import { M, mesh, makeReindeer, makePenguin, makeFish, makeTree, makeGift, rand } from './models.js';
+import { M, mesh, makeReindeer, makePenguin, makeFish, makeTree, makeGift, makeAK, rand } from './models.js';
 import { runDance } from './dance.js';
 
 const R = 14; // радиус арены
@@ -170,6 +170,16 @@ export function startGame(root, opts) {
   deer.root.position.set(0, 0, 7);
   deer.root.rotation.y = Math.PI;
   scene.add(deer.root);
+  // олень бегает на задних лапах: корпус наклонён вокруг бёдер, задние ноги вертикальны
+  const UP = 1.15;
+  deer.g.rotation.x = -UP;
+  deer.g.updateMatrix();
+  const hipRot = new THREE.Vector3(0, 0.9, -0.45).applyMatrix4(deer.g.matrix);
+  const basePos = new THREE.Vector3(0, 0.9, 0.1).sub(hipRot);
+  deer.g.position.copy(basePos);
+  deer.g.updateMatrix();
+  deer.root.add(deer.bat);
+  deer.bat.position.copy(new THREE.Vector3(0.45, 1.2, 0.35).applyMatrix4(deer.g.matrix));
   const player = { vx: 0, vz: 0, kx: 0, kz: 0, yaw: Math.PI, stun: 0, swing: 0, cd: 0, hitDone: true, run: 0, hp: DEER_HP, inv: 0, hurt: 0 };
 
   // ---------- пингвины ----------
@@ -204,8 +214,12 @@ export function startGame(root, opts) {
   }
 
   // mode: intro | play | dead | dance | over
-  const state = { mode: 'intro', fishHits: 0, shake: 0, time: 0, deer, peng, player, deaths: 0, danceTries: 0 };
+  const state = { mode: 'intro', fishHits: 0, shake: 0, time: 0, deer, peng, player, deaths: 0, danceTries: 0, ambushDone: false, ambushT: 0, timeScale: 1 };
+  const tracers = [];
+  const tracerGeo = new THREE.BoxGeometry(0.05, 0.05, 0.8);
+  const tracerMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
   window.__game = state; // для автотестов
+  state.debug = { revive: () => revive(), die: () => deerDies(), ambush: (i) => startAmbush(peng[i]) };
 
   // ---------- управление ----------
   const input = { x: 0, z: 0, keys: {} };
@@ -292,13 +306,24 @@ export function startGame(root, opts) {
     player.hp = DEER_HP * 0.5;
     player.inv = 3;
     player.stun = 0;
-    deer.g.rotation.x = 0;
-    deer.g.position.y = 0;
     updateDeerHp();
     for (const f of fishes) scene.remove(f.m);
     fishes.length = 0;
     // пингвины отходят, чтобы дать вдохнуть
-    for (const p of peng) { p.throwT = rand(2, 3.5); p.throwAnim = 0; }
+    for (const p of peng) {
+      p.throwT = rand(2, 3.5);
+      p.throwAnim = 0;
+      if (p.gun) {
+        p.g.remove(p.gun);
+        p.gun = null;
+        floatText(p, 'Патроны кончились 🙄', 1800);
+      }
+      p.g.rotation.z = 0;
+    }
+    deer.g.rotation.set(-UP, 0, 0);
+    deer.g.position.copy(basePos);
+    deer.bat.visible = true;
+    banner('Рудольф вернулся! 🦌🔥', 1600);
     state.mode = 'play';
     music.play('battle', { rate: 1.05 });
   }
@@ -341,13 +366,98 @@ export function startGame(root, opts) {
     }
   }
 
-  function floatText(p, text) {
+  function floatText(p, text, ms = 900) {
     const el = document.createElement('div');
-    el.className = 'g-float';
+    el.className = 'g-float' + (ms > 900 ? ' long' : '');
     el.textContent = text;
     labels.appendChild(el);
     el._p = p;
-    setTimeout(() => el.remove(), 900);
+    setTimeout(() => el.remove(), ms);
+  }
+
+  function banner(text, ms = 2200) {
+    const b = document.createElement('div');
+    b.className = 'g-banner';
+    b.textContent = text;
+    root.appendChild(b);
+    setTimeout(() => b.remove(), ms);
+  }
+
+  // ---------- засада: пингвины достают автоматы ----------
+  const AMBUSH_LINES = ['Сюрприз, рогатый!', 'Плохой олень.', 'С Новым годом 🙂', 'Это за Колю!', 'Улыбнись, тебя снимают'];
+  function startAmbush(victim) {
+    state.mode = 'ambush';
+    state.ambushT = 0;
+    state.ambushDone = true;
+    state.victim = victim;
+    victim.hp = Math.max(1, victim.hp);
+    music.stop();
+    for (const f of fishes) scene.remove(f.m);
+    fishes.length = 0;
+    input.x = input.z = 0;
+    const shooters = peng.filter((q) => q !== victim && !q.dead);
+    shooters.forEach((q, i) => {
+      q.gun = makeAK();
+      q.gun.position.set(0.05, 1.0, 0.45);
+      q.gun.scale.setScalar(0.01);
+      q.g.add(q.gun);
+      q.fireT = 0.3 + i * 0.05;
+      setTimeout(() => !destroyed && floatText(q, AMBUSH_LINES[Math.floor(Math.random() * AMBUSH_LINES.length)], 1800), 250 + i * 350);
+    });
+    floatText(victim, 'Ребята, давайте!', 1500);
+    banner('🐧 У ПИНГВИНОВ АВТОМАТЫ?!');
+    music.bang(0.05, 0.4, 3200);
+    music.bang(0.05, 0.4, 2600, 0.18);
+    buzz([30, 60, 30]);
+  }
+
+  function updateAmbush(rdt) {
+    state.ambushT += rdt;
+    const T = state.ambushT;
+    state.timeScale = T < 1 ? 0.3 : 1;
+    const dpos = deer.root.position;
+    for (const q of peng) {
+      if (!q.gun) continue;
+      q.gun.scale.setScalar(Math.min(1.6, q.gun.scale.x + rdt * 4));
+      const dx = dpos.x - q.root.position.x, dz = dpos.z - q.root.position.z;
+      q.root.rotation.y = lerpAngle(q.root.rotation.y, Math.atan2(dx, dz), Math.min(1, rdt * 8));
+      q.flippers.forEach((f) => (f.rotation.x = -1.3));
+      q.gun.userData.flash.visible = false;
+      if (T > 1 && state.mode === 'ambush') {
+        q.fireT -= rdt;
+        if (q.fireT <= 0) {
+          q.fireT = 0.075;
+          const fl = q.gun.userData.flash;
+          fl.visible = true;
+          fl.scale.setScalar(rand(0.7, 1.4));
+          const from = fl.getWorldPosition(new THREE.Vector3());
+          const to = new THREE.Vector3(dpos.x + rand(-0.4, 0.4), rand(0.9, 2.0), dpos.z + rand(-0.4, 0.4));
+          const m = new THREE.Mesh(tracerGeo, tracerMat);
+          m.position.copy(from);
+          m.lookAt(to);
+          scene.add(m);
+          tracers.push({ m, to, dir: to.clone().sub(from).normalize() });
+          music.bang(0.06, 0.22, rand(900, 1600));
+          q.g.position.z = -0.05;
+        } else q.g.position.z *= 0.7;
+      }
+    }
+    for (let i = tracers.length - 1; i >= 0; i--) {
+      const tr = tracers[i];
+      tr.m.position.addScaledVector(tr.dir, 45 * rdt);
+      if (tr.m.position.distanceTo(tr.to) < 0.8 || tr.m.position.y < 0) {
+        scene.remove(tr.m);
+        tracers.splice(i, 1);
+        if (state.mode === 'ambush') {
+          player.hp -= 3;
+          player.hurt = 0.08;
+          state.shake = 0.3;
+          puff(tr.to.x, tr.to.y, tr.to.z, Math.random() < 0.5 ? 0x9a6232 : 0xffffff, 3, 3);
+          updateDeerHp();
+          if (player.hp <= 0) { deerDies(); banner('Пингвины не шутят 💀', 1800); break; }
+        }
+      }
+    }
   }
 
   function strike() {
@@ -376,6 +486,7 @@ export function startGame(root, opts) {
           for (const e of p.eyes) e.material.emissive.setHex(0xff0000);
           sfx.rage();
         }
+        if (!state.ambushDone && p.hp <= 2) { startAmbush(p); return; }
         if (p.hp <= 0) kill(p);
       }
     }
@@ -419,6 +530,11 @@ export function startGame(root, opts) {
   function deerDies() {
     state.mode = 'dead';
     state.deaths++;
+    state.ambushDone = true;
+    state.timeScale = 1;
+    for (const tr of tracers) scene.remove(tr.m);
+    tracers.length = 0;
+    for (const q of peng) if (q.gun) q.gun.userData.flash.visible = false;
     player.hp = 0;
     updateDeerHp();
     root.classList.remove('low');
@@ -544,13 +660,25 @@ export function startGame(root, opts) {
     deer.root.rotation.y = lerpAngle(deer.root.rotation.y, player.yaw, Math.min(1, dt * 14));
     player.run += dt * (moving ? 14 : 0);
     if (state.mode === 'dead') {
-      // падает на бок
-      deer.g.rotation.z += (1.5 - deer.g.rotation.z) * Math.min(1, dt * 6);
-      deer.g.position.y = 0;
+      // валится на бок, лапки дёргаются
+      const k = Math.min(1, dt * 5);
+      deer.g.rotation.x += (0 - deer.g.rotation.x) * k;
+      deer.g.rotation.z += (1.5 - deer.g.rotation.z) * k;
+      deer.g.position.multiplyScalar(1 - k);
+      deer.legs.forEach((l, i) => (l.rotation.x = Math.sin(t * 20 + i) * 0.2));
+      deer.bat.visible = false;
     } else {
-      deer.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(player.run + (i % 2 ? Math.PI : 0) + (i > 1 ? 0.6 : 0)) * 0.7 : l.rotation.x * 0.8; });
-      deer.g.position.y = moving ? Math.abs(Math.sin(player.run)) * 0.12 : 0;
-      deer.g.rotation.z = player.stun > 0 ? Math.sin(t * 40) * 0.15 : 0;
+      // бег на задних лапах, передними машет
+      const sw = moving ? Math.sin(player.run) : 0;
+      deer.legs[2].rotation.x = UP + sw * 0.9;
+      deer.legs[3].rotation.x = UP - sw * 0.9;
+      deer.legs[0].rotation.x = UP - 0.7 - sw * 0.5;
+      deer.legs[1].rotation.x = UP - 0.7 + sw * 0.5;
+      deer.g.rotation.x = -UP + (moving ? 0.15 : Math.sin(t * 2) * 0.03);
+      deer.g.position.set(basePos.x, basePos.y + (moving ? Math.abs(Math.sin(player.run)) * 0.14 : 0), basePos.z);
+      const shot = state.mode === 'ambush' && state.ambushT > 1;
+      deer.g.rotation.z = player.stun > 0 || shot ? Math.sin(t * 45) * (shot ? 0.3 : 0.15) : Math.sin(player.run * 0.5) * 0.06;
+      deer.bat.visible = true;
     }
     deer.nose.material.emissiveIntensity = 0.9 + Math.sin(t * 6) * 0.4;
     player.inv -= dt;
@@ -599,6 +727,15 @@ export function startGame(root, opts) {
       if (state.mode === 'over') {
         p.g.position.y = Math.abs(Math.sin(t * 6 + p.phase)) * 0.5;
         p.flippers.forEach((f, i) => (f.rotation.z = (i ? -1 : 1) * (0.5 + Math.sin(t * 12) * 0.4)));
+        continue;
+      }
+      if (state.mode === 'ambush') {
+        if (p === state.victim) {
+          p.g.rotation.z = Math.sin(t * 8) * 0.2;
+          p.flippers.forEach((f, i) => (f.rotation.z = (i ? -1 : 1) * (0.4 + Math.sin(t * 14) * 0.4)));
+        }
+        p.hurt -= dt;
+        for (const m of p.mats) if (!p.eyes.some((e) => e.material === m)) m.emissive.setHex(p.hurt > 0 ? 0xff2222 : 0x000000);
         continue;
       }
       if (state.mode === 'dead') {
@@ -677,6 +814,7 @@ export function startGame(root, opts) {
     // рыбы
     for (let i = fishes.length - 1; i >= 0; i--) {
       const f = fishes[i];
+      if (!f) continue;
       f.vy -= f.g * dt;
       f.m.position.x += f.vx * dt;
       f.m.position.y += f.vy * dt;
@@ -722,12 +860,20 @@ export function startGame(root, opts) {
 
     // камера (при смерти наезжает ближе)
     const dead = state.mode === 'dead';
-    const want = tmp.set(pos.x, pos.y + (dead ? 6 : 12), pos.z + (dead ? 6 : 11));
-    camPos.lerp(want, Math.min(1, dt * (dead ? 2 : 5)));
+    const amb = state.mode === 'ambush';
+    // в засаде камера отъезжает, чтобы были видны стрелки
+    let cx = pos.x, cz = pos.z;
+    if (amb) {
+      const sh = peng.filter((q) => q.gun);
+      for (const q of sh) { cx += q.root.position.x; cz += q.root.position.z; }
+      cx /= sh.length + 1; cz /= sh.length + 1;
+    }
+    const want = tmp.set(cx, pos.y + (dead ? 6 : amb ? 19 : 12), cz + (dead ? 6 : amb ? 15 : 11));
+    camPos.lerp(want, Math.min(1, (amb ? 0.05 / Math.max(dt, 0.001) : 1) * dt * (dead ? 2 : 5)));
     camera.position.copy(camPos);
     state.shake = Math.max(0, state.shake - dt);
     if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.6));
-    camera.lookAt(pos.x, 0.8, pos.z - 1);
+    camera.lookAt(amb ? cx : pos.x, 0.8, (amb ? cz : pos.z) - 1);
     sun.position.set(pos.x + 8, 16, pos.z + 6);
     sun.target.position.set(pos.x, 0, pos.z);
     sun.target.updateMatrixWorld();
@@ -761,12 +907,16 @@ export function startGame(root, opts) {
     if (destroyed) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    raf = requestAnimationFrame(frame);
     if (state.mode !== 'dance') {
-      update(dt);
+      try {
+        if (state.mode === 'ambush' || tracers.length) updateAmbush(dt);
+        if (state.mode !== 'ambush') state.timeScale = 1;
+        update(dt * state.timeScale);
+      } catch (e) { console.error(e); }
       renderer.render(scene, camera);
       placeLabels();
     }
-    raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
 

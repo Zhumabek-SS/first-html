@@ -270,6 +270,23 @@ export class Music {
     this.src = s;
   }
 
+  // шумовой хлопок (выстрелы и т.п.)
+  bang(dur = 0.07, vol = 0.25, f = 1400, delay = 0) {
+    if (!this.init()) return;
+    const c = this.ctx, t = c.currentTime + delay;
+    const n = c.createBufferSource();
+    n.buffer = this.noise;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = f;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.connect(bp).connect(g).connect(this.sfx);
+    n.start(t, Math.random() * 0.5);
+    n.stop(t + dur + 0.02);
+  }
+
   // ---------- эффекты (через отдельный канал, звучат даже при выключенной музыке) ----------
   fx(f1, f2, dur, type = 'sine', vol = 0.1, delay = 0) {
     if (!this.init()) return;
