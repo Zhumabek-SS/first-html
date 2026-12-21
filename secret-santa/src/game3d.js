@@ -82,7 +82,7 @@ export function startGame(root, opts) {
     <div class="g-modal g-result" hidden>
       <div class="g-card">
         <div class="g-emoji">🎁</div>
-        <h2>Ты Тайный Санта для…</h2>
+        <h2>🔥 Ты жаришь…</h2>
         <div class="g-name"></div>
         <p class="g-small">Это знаешь только ты. Никому не говори 🤫</p>
         <button class="g-btn g-done">Готово</button>
@@ -649,7 +649,7 @@ export function startGame(root, opts) {
     confetti();
     setTimeout(() => {
       if (destroyed) return;
-      $('.g-name').textContent = name;
+      $('.g-name').textContent = opts.acc ? opts.acc(name) : name;
       $('.g-result').hidden = false;
     }, 2200);
   }

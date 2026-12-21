@@ -114,10 +114,28 @@ function render(s) {
   $('btnPlay').hidden = !(s.drawn && s.joined && !s.iRevealed);
   $('btnReplay').hidden = !(s.drawn && s.joined && s.iRevealed);
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
-  if (myTarget) $('resultName').textContent = myTarget;
+  if (myTarget) $('resultName').textContent = accusative(myTarget);
   $('btnShare').hidden = s.drawn;
+  $('btnDemo').hidden = s.drawn;
+  $('storageWarn').hidden = !(s.storage === 'memory' && !/^(localhost|127\.)/.test(location.hostname));
   $('secretNote').hidden = !(s.drawn && s.joined);
   if (s.drawn && s.joined && s.iRevealed && !myTarget) loadTarget();
+}
+
+// «жарить» кого? — винительный падеж имени: Арс → Арса, Нарим → Нарима, Аня → Аню, Маша → Машу
+export function accusative(full) {
+  const [w, ...rest] = String(full).split(' ');
+  const low = w.toLowerCase();
+  const keepCase = (base, end) => base + (w === w.toUpperCase() && w.length > 1 ? end.toUpperCase() : end);
+  let out = w;
+  if (/[а-яё]/i.test(w) && w.length > 1) {
+    if (low.endsWith('ия')) out = keepCase(w.slice(0, -1), 'ю');
+    else if (low.endsWith('а')) out = keepCase(w.slice(0, -1), 'у');
+    else if (low.endsWith('я')) out = keepCase(w.slice(0, -1), 'ю');
+    else if (low.endsWith('й') || low.endsWith('ь')) out = keepCase(w.slice(0, -1), 'я');
+    else if (/[бвгджзклмнпрстфхцчшщ]$/.test(low)) out = keepCase(w, 'а');
+  }
+  return [out, ...rest].join(' ');
 }
 
 async function loadTarget() {
@@ -200,6 +218,7 @@ async function openGame(demo = false) {
   document.body.style.overflow = 'hidden';
   gameMod.startGame(root, {
     music,
+    acc: accusative,
     onKill: async () => {
       if (demo === true) return 'Тестовый Санта 🎅';
       const r = await api('POST', { action: 'reveal' });

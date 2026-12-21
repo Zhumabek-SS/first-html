@@ -91,6 +91,10 @@
     .result { font-size: 38px; font-weight: 900; text-align: center; color: var(--gold); padding: 14px; border-radius: 16px; background: rgba(255,209,102,.1);
       border: 2px solid rgba(255,209,102,.45); transition: filter .3s; word-break: break-word; cursor: pointer; }
     .result.blur { filter: blur(14px); }
+    .roast { margin: 4px 0 6px; text-align: center; font-size: 20px; font-weight: 900; color: #ffb347; text-shadow: 0 0 12px #ff5a00; }
+    .roast-sub { margin-top: 8px; font-size: 13px; text-align: center; }
+    #resultName { cursor: pointer; transition: filter .3s; }
+    .warn { background: #8a1020; color: #fff; border-radius: 14px; padding: 12px 14px; font-size: 14px; font-weight: 700; margin-bottom: 12px; }
     .room { text-align: center; color: var(--muted); font-size: 13px; }
     .room b { color: var(--gold); }
     [hidden] { display: none !important; }
@@ -332,7 +336,7 @@
     </section>
 
     <h1>Тайный Санта</h1>
-    <p class="sub">Нас 4 человека. Впиши своё имя и жди остальных.<br>Когда соберутся все, каждый в любое время сыграет в охоту на пингвинов 🐧 и тайно узнает, кому дарит.</p>
+    <p class="sub">Нас 4 человека. Впиши своё имя и жди остальных.<br>Когда соберутся все, каждый в любое время сыграет в охоту на пингвинов 🐧 и тайно узнает, кого жарит 🔥</p>
 
     <!-- форма имени -->
     <section class="card" id="joinCard">
@@ -347,19 +351,21 @@
       <button class="link" id="btnLeave">Изменить имя</button>
     </section>
 
+    <div class="warn" id="storageWarn" hidden>⚠️ База данных не подключена: записи могут теряться. Подключи Upstash Redis в Vercel (Storage) и сделай Redeploy.</div>
     <!-- счётчик -->
     <section class="card">
       <h3>Уже записались</h3>
       <div class="count"><span class="n" id="cnt">0</span><span class="of">/ 4</span></div>
       <div class="slots" id="slots"></div>
       <div class="status" id="status">Ждём участников…</div>
-      <button class="btn green pulse" id="btnPlay" hidden>🎮 Играть: узнать, кому дарить</button>
+      <button class="btn green pulse" id="btnPlay" hidden>🎮 Играть: узнать, кого ты жаришь</button>
       <div id="resultBox" hidden>
-        <p class="sub" style="margin-bottom:8px">Ты даришь подарок (нажми, чтобы показать):</p>
-        <div class="result blur" id="resultName"></div>
+        <p class="roast">🔥 Ты жаришь</p>
+        <div class="result" id="resultName"></div>
+        <p class="sub roast-sub">Тайно готовь подарок. Нажми на имя, чтобы спрятать от чужих глаз 🤫</p>
       </div>
       <button class="btn ghost" id="btnReplay" hidden>🐧 Погонять пингвинов ещё раз</button>
-      <p class="secret" id="secretNote" hidden>🤫 Играй когда удобно, ждать остальных не нужно. Кому ты даришь, знаешь только ты: другие участники видят лишь, что все записались.</p>
+      <p class="secret" id="secretNote" hidden>🤫 Играй когда удобно, ждать остальных не нужно. Кого ты жаришь, знаешь только ты. Даже создатель комнаты не может подсмотреть пары: они зашифрованы.</p>
     </section>
 
     <button class="btn ghost" id="btnShare">📨 Отправить ссылку друзьям</button>
