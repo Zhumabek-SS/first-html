@@ -182,7 +182,7 @@ $('resultName').onclick = () => $('resultName').classList.toggle('blur');
 
 // ---------- 3D-игра ----------
 let gameMod = null;
-async function openGame() {
+async function openGame(demo = false) {
   const root = $('game');
   const loading = document.createElement('div');
   loading.className = 'loading-game';
@@ -201,6 +201,7 @@ async function openGame() {
   gameMod.startGame(root, {
     music,
     onKill: async () => {
+      if (demo === true) return 'Тестовый Санта 🎅';
       const r = await api('POST', { action: 'reveal' });
       myTarget = r.target;
       S = r;
@@ -214,8 +215,10 @@ async function openGame() {
     },
   });
 }
-$('btnPlay').onclick = openGame;
-$('btnReplay').onclick = openGame;
+$('btnPlay').onclick = () => openGame();
+$('btnReplay').onclick = () => openGame();
+// тестовый режим: поиграть одному, без записи и без настоящей жеребьёвки
+$('btnDemo').onclick = () => openGame(true);
 
 // ---------- музыка ----------
 const musicBtn = $('btnMusic');
