@@ -80,6 +80,53 @@ function buildTracks() {
     }
     T.dance = { bpm: 116, len: 32, ev };
   }
+
+  // ---------- Драма: автоматы (ре минор, струнные + литавры, нарастает) ----------
+  {
+    const ev = [];
+    const chords = [['D3', 'F3', 'A3', 'D2'], ['Bb2', 'D3', 'F3', 'Bb1'], ['G2', 'Bb2', 'D3', 'G1'], ['A2', 'C#3', 'E3', 'A1']];
+    chords.forEach((c, i) => {
+      const b = i * 4;
+      c.slice(0, 3).forEach((n) => ev.push({ beat: b, dur: 4, f: freq(n), i: 'pad', v: 0.07 }));
+      ev.push({ beat: b, dur: 4, f: freq(c[3]), i: 'pad', v: 0.09 });
+      ev.push({ beat: b, i: 'timp', f: freq(c[3]) * 2, v: 0.5 });
+      ev.push({ beat: b + 2, i: 'timp', f: freq(c[3]) * 2, v: 0.3 });
+      ev.push({ beat: b + 3, i: 'timp', f: freq(c[3]) * 2, v: 0.22 });
+      ev.push({ beat: b + 3.5, i: 'timp', f: freq(c[3]) * 2, v: 0.3 });
+    });
+    seq('A4:2 Bb4:2 A4:1.5 G4:0.5 F4:4 G4:2 A4:2 E4:4', 0).forEach((e) => ev.push({ ...e, i: 'pad', v: 0.06 }));
+    T.drama = { bpm: 84, len: 16, ev };
+  }
+
+  // ---------- Реквием: смерть оленя (медленный хор, ре минор) ----------
+  {
+    const ev = [];
+    const chords = [['D3', 'F3', 'A3'], ['Bb2', 'D3', 'F3'], ['G2', 'Bb2', 'D3'], ['A2', 'C#3', 'E3']];
+    chords.forEach((c, i) => {
+      c.forEach((n) => ev.push({ beat: i * 4, dur: 4.2, f: freq(n), i: 'choir', v: 0.06 }));
+      ev.push({ beat: i * 4, dur: 4.2, f: freq(c[0]) / 2, i: 'pad', v: 0.08 });
+      ev.push({ beat: i * 4, i: 'timp', f: freq(c[0]), v: 0.35 });
+    });
+    seq('D5:3 C#5:1 D5:2 F5:2 E5:3 D5:1 C#5:4', 0).forEach((e) => ev.push({ ...e, i: 'choir', v: 0.05 }));
+    T.requiem = { bpm: 56, len: 16, ev };
+  }
+
+  // ---------- Ангельская: спуск Санты (ре мажор, хор, арфа, колокольчики) ----------
+  {
+    const ev = [];
+    const chords = [['D4', 'F#4', 'A4', 'D3'], ['G3', 'B3', 'D4', 'G2'], ['B3', 'D4', 'F#4', 'B2'], ['A3', 'C#4', 'E4', 'A2']];
+    chords.forEach((c, i) => {
+      const b = i * 4;
+      c.slice(0, 3).forEach((n) => ev.push({ beat: b, dur: 4.3, f: freq(n), i: 'choir', v: 0.055 }));
+      ev.push({ beat: b, dur: 4.3, f: freq(c[3]), i: 'pad', v: 0.05 });
+      // арфа: арпеджио восьмыми вверх
+      const arp = [c[3], c[0], c[1], c[2]].map(freq);
+      for (let k = 0; k < 8; k++) ev.push({ beat: b + k * 0.5, dur: 1.5, f: arp[k % 4] * (k >= 4 ? 2 : 1), i: 'harp', v: 0.09 });
+      ev.push({ beat: b + 0.01, dur: 1, f: freq(c[2]) * 4, i: 'bell', v: 0.05 });
+    });
+    seq('A5:2 F#5:1 G5:1 A5:2 D6:2 B5:3 A5:1 E5:4', 0).forEach((e) => ev.push({ ...e, i: 'choir', v: 0.045 }));
+    T.angel = { bpm: 66, len: 16, ev };
+  }
   return T;
 }
 
@@ -138,6 +185,67 @@ export class Music {
         o.start(t);
         o.stop(t + Math.max(0.4, dur * 1.6) + 0.05);
       }
+      return;
+    }
+    if (e.i === 'pad' || e.i === 'choir') {
+      // струнные: расстроенные пилы через фильтр; хор: «а-а» — треугольники с вибрато через полосовой фильтр
+      const choir = e.i === 'choir';
+      const f = c.createBiquadFilter();
+      f.type = choir ? 'bandpass' : 'lowpass';
+      f.frequency.value = choir ? 900 : 1400;
+      f.Q.value = choir ? 0.8 : 0.5;
+      f.connect(g);
+      const lfo = c.createOscillator(), lg = c.createGain();
+      lfo.frequency.value = choir ? 5 : 4.5;
+      lg.gain.value = e.f * 0.006;
+      lfo.connect(lg);
+      for (const det of [-7, 0, 7]) {
+        const o = c.createOscillator();
+        o.type = choir ? 'triangle' : 'sawtooth';
+        o.frequency.value = e.f;
+        o.detune.value = det;
+        lg.connect(o.frequency);
+        o.connect(f);
+        o.start(t);
+        o.stop(t + dur + 1.3);
+      }
+      lfo.start(t);
+      lfo.stop(t + dur + 1.3);
+      const att = Math.min(0.8, dur * 0.3);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(v, t + att);
+      g.gain.setValueAtTime(v, t + dur);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 1.2);
+      return;
+    }
+    if (e.i === 'harp') {
+      const o = c.createOscillator(), o2 = c.createOscillator();
+      o.type = 'triangle'; o2.type = 'sine';
+      o.frequency.value = e.f; o2.frequency.value = e.f * 2;
+      o.connect(g); o2.connect(g);
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      o.start(t); o2.start(t);
+      o.stop(t + 1.7); o2.stop(t + 1.7);
+      return;
+    }
+    if (e.i === 'timp') {
+      // литавра: низкий удар с опусканием тона + шум
+      const o = c.createOscillator();
+      o.frequency.setValueAtTime(e.f * 1.5, t);
+      o.frequency.exponentialRampToValueAtTime(e.f, t + 0.08);
+      o.connect(g);
+      g.gain.setValueAtTime(v, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      o.start(t);
+      o.stop(t + 1.5);
+      const n = c.createBufferSource(), nf = c.createBiquadFilter(), ng = c.createGain();
+      n.buffer = this.noise;
+      nf.type = 'lowpass'; nf.frequency.value = 400;
+      ng.gain.setValueAtTime(v * 0.6, t);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      n.connect(nf).connect(ng).connect(out);
+      n.start(t); n.stop(t + 0.3);
       return;
     }
     if (e.i === 'lead' || e.i === 'bass') {
@@ -268,6 +376,20 @@ export class Music {
     s.connect(this.master);
     s.start(at, offset, duration);
     this.src = s;
+  }
+
+  // киношный «БУМ»: глубокий удар + гул (через канал эффектов)
+  boom(vol = 0.6, delay = 0) {
+    if (!this.init()) return;
+    const c = this.ctx, t = c.currentTime + delay;
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(90, t);
+    o.frequency.exponentialRampToValueAtTime(28, t + 1.8);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+    o.connect(g).connect(this.sfx);
+    o.start(t); o.stop(t + 2.3);
+    this.bang(0.6, vol * 0.5, 180, delay);
   }
 
   // шумовой хлопок (выстрелы и т.п.)

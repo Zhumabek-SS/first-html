@@ -61,11 +61,23 @@ export function startGame(root, opts) {
         <button class="g-btn g-go">Погнали! 🎄</button>
       </div>
     </div>
+    <div class="g-modal g-sound" hidden>
+      <div class="g-card">
+        <div class="g-emoji g-sound-ico">🔊</div>
+        <h2>Включи звук!</h2>
+        <p><b>Весь прикол — в звуке:</b> музыка, автоматы, драма и песня для танца на шесте.</p>
+        <p class="g-small">Сделай громкость телефона погромче и сними беззвучный режим. Кнопка 🔊 сверху справа должна быть включена.</p>
+        <button class="g-btn g-sound-on">🔊 Звук включён, погнали!</button>
+        <button class="g-btn ghost g-sound-off">Играть без звука (скучно)</button>
+      </div>
+    </div>
     <div class="g-drama"></div>
     <div class="g-dead" hidden>
       <div class="g-santa-say">🎅 «Станцуй, детка, и сияй!» ✨</div>
-      <div class="g-dead-q">Станцуешь на шесте перед пингвинами? Нужно набрать очки, и Рудольф вернётся с 50% здоровья.</div>
-      <div class="g-dead-btns"><button class="g-btn g-dance">💃 Станцевать</button><button class="g-btn ghost g-giveup">Сдаться</button></div>
+      <div class="g-dead-bottom">
+        <div class="g-dead-q">Станцуешь на шесте перед пингвинами? Набери очки — и Рудольф вернётся с 50% здоровья.</div>
+        <div class="g-dead-btns"><button class="g-btn g-dance">💃 Станцевать</button><button class="g-btn ghost g-giveup">Сдаться</button></div>
+      </div>
     </div>
     <div class="g-modal g-result" hidden>
       <div class="g-card">
@@ -277,13 +289,21 @@ export function startGame(root, opts) {
   syncMute();
   muteBtn.onclick = () => { music.setEnabled(!music.enabled); syncMute(); };
 
-  $('.g-go').onclick = () => {
-    music.init();
-    $('.g-intro').hidden = true;
+  function begin() {
+    $('.g-sound').hidden = true;
     state.mode = 'play';
     music.play('battle', { rate: 1 });
     setTimeout(() => $('.g-hint').classList.add('off'), 3500);
+  }
+  // всплывашка: просим включить звук — без него весь прикол пропадает
+  $('.g-go').onclick = () => {
+    music.init();
+    $('.g-intro').hidden = true;
+    $('.g-sound').hidden = false;
+    music.fx(523, 1047, 0.3, 'triangle', 0.08); // проверочный «дзынь»
   };
+  $('.g-sound-on').onclick = () => { music.setEnabled(true); syncMute(); music.fx(784, 1568, 0.25, 'triangle', 0.08); begin(); };
+  $('.g-sound-off').onclick = () => begin();
   $('.g-exit').onclick = () => { destroy(); opts.onExit && opts.onExit(false); };
   $('.g-done').onclick = () => { destroy(); opts.onExit && opts.onExit(true); };
   $('.g-giveup').onclick = () => { destroy(); opts.onExit && opts.onExit(false); };
@@ -454,7 +474,8 @@ export function startGame(root, opts) {
     state.deerFaceAt = shooters.length * CLOSE;
     floatText(victim, 'Ребята, давайте!', 1500);
     caption('');
-    music.fx(220, 55, 1.0, 'sawtooth', 0.07);
+    music.boom(0.55);
+    music.play('drama', { rate: 1 });
     buzz([30, 60, 30]);
   }
 
@@ -479,6 +500,7 @@ export function startGame(root, opts) {
         q.cocked = true;
         music.bang(0.03, 0.45, 3200); // клац
         music.bang(0.05, 0.45, 1800, 0.14); // клац-клац
+        music.boom(0.3, 0.05);
         state.shake = 0.12;
         caption(sh.indexOf(q) === 0 ? 'АК-47' : 'АК-47 ×2', 'ak');
         floatText(q, AMBUSH_LINES[Math.floor(Math.random() * AMBUSH_LINES.length)], 1300);
@@ -507,6 +529,8 @@ export function startGame(root, opts) {
       state.fireStarted = true;
       caption('');
       banner('🐧 ОГОНЬ!', 1400);
+      music.setRate(1.3);
+      music.boom(0.5);
     }
     for (let i = tracers.length - 1; i >= 0; i--) {
       const tr = tracers[i];
@@ -669,37 +693,38 @@ export function startGame(root, opts) {
     const D = dd.t, pos = deer.root.position;
     blood.position.set(pos.x, 0, pos.z);
     blood.scale.setScalar(0.15 + Math.min(1, D / 3.5) * 0.85);
-    if (!dd.q && D > 1.3) { dd.q = true; dramaText('Это конец?', 'q'); music.fx(196, 185, 1.6, 'triangle', 0.08); }
-    if (!dd.no && D > 3.3) {
+    if (!dd.q && D > 1.6) { dd.q = true; dramaText('Это конец?', 'q'); }
+    if (!dd.hush && D > 3.6) { dd.hush = true; music.stop(); } // тишина перед «НЕТ»
+    if (!dd.no && D > 4.3) {
       dd.no = true;
       dramaText('НЕТ.', 'no');
       root.classList.add('holy');
       state.shake = 0.4;
-      music.bang(0.25, 0.5, 300);
+      music.boom(0.9);
       buzz([60, 40, 120]);
     }
-    if (!dd.santa && D > 4.0) {
+    const S0 = 5.0, SD = 6.5; // Санта спускается медленно, 6.5 с
+    if (!dd.santa && D > S0) {
       dd.santa = true;
       santa.visible = true;
-      // небесный хор
-      [523, 659, 784, 1047].forEach((f, i) => music.fx(f, f, 1.8, 'sine', 0.05, i * 0.12));
-      music.play('jingle', { rate: 0.8 });
+      music.play('angel', { rate: 1 });
     }
+    if (!dd.clr && D > S0 + 1.2) { dd.clr = true; dramaText(''); }
     if (dd.santa) {
-      const k = Math.min(1, (D - 4.0) / 2.4), e = 1 - Math.pow(1 - k, 3);
-      santa.position.set(pos.x, 15 - e * 12.2 + Math.sin(D * 2) * 0.12, pos.z - 0.6);
-      santa.rotation.y = Math.sin(D) * 0.2;
+      const k = Math.min(1, (D - S0) / SD), e = k * k * (3 - 2 * k);
+      santa.position.set(pos.x, 16 - e * 13.4 + Math.sin(D * 1.5) * 0.1, pos.z - 0.6);
+      santa.rotation.y = Math.sin(D * 0.6) * 0.25;
       santa.userData.halo.rotation.z += rdt * 2;
       beam.position.set(pos.x, 12, pos.z);
-      beam.material.opacity = Math.min(0.35, (D - 4.0) * 0.4);
+      beam.material.opacity = Math.min(0.35, (D - S0) * 0.25) * (0.85 + 0.15 * Math.sin(D * 3));
     }
-    if (!dd.ask && D > 6.6) {
+    if (!dd.ask && D > S0 + SD + 0.4) {
       dd.ask = true;
       dramaText('');
       $('.g-dead').hidden = false;
     }
     // камера: низкий крупный план тела → отъезд вверх к Санте
-    const a = player.yaw + 0.7 + D * 0.12;
+    const a = player.yaw + 0.7 + D * 0.07;
     if (!dd.santa) {
       // сверху-сбоку, чтобы пингвины не закрывали тело
       const q = Math.min(1, D / 3);
@@ -710,10 +735,13 @@ export function startGame(root, opts) {
       camera.position.set(lx + Math.sin(a) * r, 2.9 - q * 0.6, lz + Math.cos(a) * r);
       camera.lookAt(lx, 0.4, lz);
     } else {
-      const k = Math.min(1, (D - 4.0) / 2.4), e = k * k * (3 - 2 * k);
-      const r = 1.9 + e * 6;
-      camera.position.set(pos.x + Math.sin(a) * r, 2.3 + e * 3.2, pos.z + Math.cos(a) * r);
-      camera.lookAt(pos.x, 0.4 + e * 2.4, pos.z);
+      // кран-камера: медленно поднимается вслед за Сантой
+      const k = Math.min(1, (D - S0) / SD), e = k * k * (3 - 2 * k);
+      // камера низко, смотрит вверх на Санту в луче, потом плавно отъезжает и показывает обоих
+      const back = Math.min(1, (D - S0) / 2.5), b2 = back * back * (3 - 2 * back);
+      const r = 1.9 + b2 * 6.2;
+      camera.position.set(pos.x + Math.sin(a) * r, 1.3 + e * 2.2, pos.z + Math.cos(a) * r);
+      camera.lookAt(pos.x, Math.max(2.9, santa.position.y * 0.6 + 0.5), pos.z);
     }
     if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.4));
     camPos.copy(camera.position);
@@ -737,8 +765,8 @@ export function startGame(root, opts) {
     player.hp = 0;
     updateDeerHp();
     root.classList.remove('low');
-    music.stop();
-    sfx.die();
+    music.play('requiem', { rate: 1 });
+    music.boom(0.8);
     buzz([100, 80, 200]);
     for (const f of fishes) scene.remove(f.m);
     fishes.length = 0;

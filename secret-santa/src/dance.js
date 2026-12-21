@@ -1,22 +1,23 @@
-// Мини-игра «Олениха на шесте»: ритм-игра на 4 стрелки.
-// Стрелки летят с краёв экрана к кольцам ВОКРУГ оленихи — глаз всё время на ней.
+// Мини-игра «Олениха на шесте»: 4 дорожки как в Magic Piano — плитки падают сверху,
+// короткие нужно тапнуть, длинные — зажать и держать. Нажимать можно В ЛЮБОМ месте колонки.
+// Олениха — в верхней половине экрана, на неё и смотрим: каждая дорожка — своё движение.
 import * as THREE from 'three';
 import { makePenguin, makeFish, mesh, M, rand } from './models.js';
 import { makeDoe, POSES, blendPose, applyPose } from './doe.js';
 
 const LANES = [
-  { key: '←', color: '#ff4d9d', codes: ['ArrowLeft', 'KeyD'] },
-  { key: '↓', color: '#4cc9f0', codes: ['ArrowDown', 'KeyF'] },
-  { key: '↑', color: '#06d6a0', codes: ['ArrowUp', 'KeyJ'] },
-  { key: '→', color: '#ffd166', codes: ['ArrowRight', 'KeyK'] },
+  { icon: '🌀', color: '#ff4d9d', codes: ['ArrowLeft', 'KeyD'], tap: 'spin', hold: 'spin' },
+  { icon: '🔻', color: '#4cc9f0', codes: ['ArrowDown', 'KeyF'], tap: 'drop', hold: 'drop' },
+  { icon: '💋', color: '#06d6a0', codes: ['ArrowUp', 'KeyJ'], tap: 'kiss', hold: 'invert' },
+  { icon: '🍑', color: '#ffd166', codes: ['ArrowRight', 'KeyK'], tap: 'bend', hold: 'bend' },
 ];
-const TRAVEL = 1.6; // сек. от появления стрелки до кольца
-// окна пошире: на телефонах касание приходит с задержкой
-const WIN_PERFECT = 0.1, WIN_GOOD = 0.2, WIN_MISS = 0.27;
-const MIN_GAP = 0.44; // не чаще одной стрелки на долю
-const SONG_LEN = 34; // берём первые ~34 с песни
-export const PASS = 0.45; // средняя сложность
-const GREAT = 0.6; // от 60% — особая похвала
+const TRAVEL = 1.7; // сек. падения плитки до линии
+// очень щедрые окна: можно нажать заранее, пока плитка подлетает
+const EARLY = 0.32, LATE = 0.24, PERFECT = 0.1;
+const MIN_GAP = 0.45; // не чаще одной плитки на долю
+const SONG_LEN = 34;
+export const PASS = 0.45;
+const GREAT = 0.6;
 
 // всё короткое: одна фраза за раз
 const HOT_LINES = [
@@ -37,6 +38,23 @@ const GREAT_ENDINGS = [
 ];
 
 let cache = null;
+// из нот песни: не чаще одной на долю, каждая 5-я — длинная (зажать)
+function buildNotes(raw, beatLen, dur) {
+  const base = [];
+  for (const n of raw) if (n.t < dur - 0.8 && n.t > 0.8 && (!base.length || n.t - base[base.length - 1].t >= MIN_GAP)) base.push(n);
+  const out = [];
+  let k = 0;
+  for (let i = 0; i < base.length; i++) {
+    const n = base[i];
+    if (k % 5 === 3 && n.t + beatLen * 2 < dur - 0.8) {
+      const len = beatLen * 2;
+      out.push({ t: n.t, lane: n.lane, dur: len });
+      while (i + 1 < base.length && base[i + 1].t < n.t + len + 0.35) i++;
+    } else out.push({ t: n.t, lane: n.lane, dur: 0 });
+    k++;
+  }
+  return out;
+}
 async function loadSong(music) {
   if (cache) return cache;
   const [buf, chart] = await Promise.all([
@@ -45,20 +63,18 @@ async function loadSong(music) {
   ]);
   if (buf && chart) {
     const dur = Math.min(SONG_LEN, buf.duration - 0.5);
-    const thin = [];
-    for (const n of chart.notes) if (n.t < dur - 0.6 && n.t > 0.8 && (!thin.length || n.t - thin[thin.length - 1].t >= MIN_GAP)) thin.push(n);
-    cache = { buf, duration: dur, notes: thin, bpm: chart.bpm };
+    cache = { buf, duration: dur, notes: buildNotes(chart.notes, 60 / chart.bpm, dur), bpm: chart.bpm };
   } else {
-    // запасной вариант: свой синт-трек, стрелки по нотам мелодии
     const c = music.danceChart(2);
     const order = ['A4', 'C5', 'D5', 'E5', 'F5', 'G5', 'A5', 'B5', 'C6'];
-    cache = { buf: null, duration: c.duration, notes: c.notes.map((n) => ({ t: n.t, lane: Math.max(0, order.indexOf(n.note)) % 4 })), bpm: 116 };
+    const raw = c.notes.map((n) => ({ t: n.t, lane: Math.max(0, order.indexOf(n.note)) % 4 }));
+    cache = { buf: null, duration: c.duration, notes: buildNotes(raw, 60 / 116, c.duration), bpm: 116 };
   }
   return cache;
 }
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const ease = (k) => (k < 0.2 ? k / 0.2 : k > 0.7 ? Math.max(0, (1 - k) / 0.3) : 1); // быстро вошла, подержала, вышла
+const ease = (k) => (k < 0.2 ? k / 0.2 : k > 0.7 ? Math.max(0, (1 - k) / 0.3) : 1);
 
 export function runDance({ root, renderer, music, attempt = 1 }) {
   return new Promise(async (resolve) => {
@@ -73,13 +89,18 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       </div>
       <div class="d-say"></div>
       <div class="d-strobe"></div>
-      <div class="d-field">${LANES.map((l, i) => `<div class="d-rec" data-i="${i}" style="--c:${l.color}">${l.key}</div>`).join('')}</div>
-      <div class="d-btns">${LANES.map((l, i) => `<button class="d-btn" data-i="${i}" style="--c:${l.color}">${l.key}</button>`).join('')}</div>
+      <div class="d-lanes">
+        ${LANES.map((l, i) => `<div class="d-col" style="--c:${l.color};left:${i * 25}%"></div>`).join('')}
+        <div class="d-clip"></div>
+        <div class="d-line"></div>
+        ${LANES.map((l, i) => `<div class="d-pad" style="--c:${l.color};left:${i * 25}%">${l.icon}</div>`).join('')}
+      </div>
+      <div class="d-help">Тапай плитки, длинные — <b>держи</b>. Жми в любом месте колонки</div>
       <div class="d-count">Загрузка…</div>`;
     root.appendChild(wrap);
     const $ = (s) => wrap.querySelector(s);
-    const field = $('.d-field');
-    const recs = [...wrap.querySelectorAll('.d-rec')];
+    const lanesEl = $('.d-lanes'), clip = $('.d-clip'), line = $('.d-line');
+    const cols = [...wrap.querySelectorAll('.d-col')], pads = [...wrap.querySelectorAll('.d-pad')];
     const countEl = $('.d-count');
 
     // ---------- сцена ----------
@@ -161,48 +182,51 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     });
     const tips = [];
 
-    // ---------- раскладка: крест колец вокруг оленихи ----------
-    const FOCUS = new THREE.Vector3(0.3, 1.6, 0);
-    let W = 1, H = 1, cx = 0, cy = 0, R = 100, ns = 50, padTop = 70, padBot = 80;
-    const recPos = [];
+    // ---------- раскладка ----------
+    // портрет: олениха сверху, дорожки снизу; альбом: олениха слева, дорожки справа
+    const FOCUS = new THREE.Vector3(0.3, 1.55, 0);
+    let W = 1, H = 1, fieldTop = 0, hitY = 0, speed = 200, tapH = 50, laneLeft = 0, laneW = 1;
     function resize() {
       W = root.clientWidth; H = root.clientHeight;
       renderer.setSize(W, H, false);
       camera.aspect = W / H;
-      const portrait = W < H;
-      camera.fov = portrait ? 58 : 42;
+      const portrait = W < H * 1.1;
+      camera.fov = portrait ? 56 : 46;
+      let fx, fy;
+      if (portrait) {
+        laneLeft = 0; laneW = W;
+        fieldTop = Math.round(H * 0.5);
+        hitY = Math.round(H - Math.max(64, H * 0.11));
+        fx = W / 2; fy = H * 0.29;
+      } else {
+        laneLeft = Math.round(W * 0.52); laneW = W - laneLeft;
+        fieldTop = 0;
+        hitY = Math.round(H - Math.max(54, H * 0.15));
+        fx = W * 0.26; fy = H * 0.5;
+      }
+      lanesEl.style.left = laneLeft + 'px';
+      lanesEl.style.width = laneW + 'px';
+      clip.style.top = fieldTop + 'px';
+      clip.style.height = hitY - fieldTop + 'px';
+      line.style.top = hitY + 'px';
+      pads.forEach((p) => { p.style.top = hitY + 'px'; p.style.height = H - hitY + 'px'; });
+      speed = (hitY - fieldTop) / TRAVEL;
+      tapH = Math.round(Math.max(40, Math.min(70, speed * 0.24)));
       camera.clearViewOffset();
-      camera.updateProjectionMatrix();
-      padTop = 70;
-      padBot = $('.d-btns').offsetHeight + 8;
-      ns = Math.round(Math.max(42, Math.min(58, Math.min(W, H) * 0.13)));
-      wrap.style.setProperty('--ns', ns + 'px');
-      // центр креста — середина свободной зоны между верхней плашкой и кнопками
-      cx = W / 2;
-      cy = padTop + (H - padTop - padBot) * 0.5;
-      R = Math.min(W * 0.38, (H - padTop - padBot) * 0.36, 210);
-      recPos[0] = [cx - R, cy];
-      recPos[1] = [cx, cy + R];
-      recPos[2] = [cx, cy - R];
-      recPos[3] = [cx + R, cy];
-      recs.forEach((r, i) => (r.style.transform = `translate(${recPos[i][0]}px, ${recPos[i][1]}px)`));
-      // камера: сдвигаем кадр так, чтобы олениха была ровно в центре креста
-      camera.setViewOffset(W, H, 0, -(cy - H / 2), W, H);
+      camera.setViewOffset(W, H, W / 2 - fx, H / 2 - fy, W, H);
       camera.updateProjectionMatrix();
     }
-    // откуда вылетает стрелка: с соответствующего края экрана
-    const startPos = (lane) => [[-ns, cy], [cx, H + ns], [cx, padTop - ns], [W + ns, cy]][lane];
     window.addEventListener('resize', resize);
     resize();
 
     // ---------- состояние ----------
     const song = await loadSong(music);
     const ctx = music.init();
-    const notes = song.notes.map((n) => ({ ...n, el: null, done: false }));
+    const notes = song.notes.map((n) => ({ ...n, el: null, done: false, holding: false }));
     const total = notes.length;
-    let score = 0, combo = 0, maxCombo = 0, judged = 0;
-    let move = null; // текущий приём
-    let spin = 0, spinTarget = 0;
+    let score = 0, combo = 0, maxCombo = 0;
+    let move = null;
+    let spin = 0, spinTarget = 0, winkT = 0;
     let destroyed = false, finished = false;
     const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
     const t0 = ctx.currentTime + 3.3;
@@ -211,7 +235,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const beatLen = 60 / song.bpm;
     const songTime = () => ctx.currentTime - t0 - lat;
 
-    // одна фраза за раз: новая не перебивает старую, пока та не дочитана (кроме выкриков комбо)
     let sayT = 0;
     function say(text, big = false) {
       if (!big && sayT > 0) return;
@@ -221,12 +244,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       void el.offsetWidth;
       el.className = 'd-say on' + (big ? ' big' : '');
       sayT = big ? 1.4 : 1.7;
-    }
-    function flashRec(lane, cls) {
-      const r = recs[lane];
-      r.classList.remove('perfect', 'good', 'miss');
-      void r.offsetWidth;
-      r.classList.add(cls);
     }
     function updateMeter(pop) {
       const pct = total ? score / total : 0;
@@ -238,56 +255,102 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       cEl.className = 'd-combo t' + Math.min(4, Math.floor(combo / 5));
       if (pop && combo >= 2) { void cEl.offsetWidth; cEl.classList.add('pop'); }
     }
-
-    let lockPose = false; // для тестов поз
-    function doMove(lane, ok) {
-      if (lockPose) return;
-      if (!ok) { move = { pose: 'slip', t: 0, dur: 0.8 }; return; }
-      if (lane === 0) { spinTarget -= Math.PI; move = { pose: 'spin', t: 0, dur: 0.6 }; }
-      if (lane === 3) { spinTarget += Math.PI; move = { pose: 'spin', t: 0, dur: 0.6 }; }
-      if (lane === 1) move = { pose: 'drop', t: 0, dur: 0.6, twerk: true };
-      if (lane === 2) move = { pose: 'invert', t: 0, dur: 0.75 };
+    function flashPad(lane, cls) {
+      const p = pads[lane];
+      p.classList.remove('perfect', 'good', 'miss');
+      void p.offsetWidth;
+      p.classList.add(cls);
+    }
+    // 💋 и сердечки вылетают от оленихи (анимирует браузер)
+    const hv = new THREE.Vector3();
+    function emote(ch) {
+      doe.J.head.getWorldPosition(hv).project(camera);
+      const el = document.createElement('div');
+      el.className = 'd-emote';
+      el.textContent = ch;
+      const x = (hv.x * 0.5 + 0.5) * W, y = (-hv.y * 0.5 + 0.5) * H;
+      wrap.appendChild(el);
+      el.animate([
+        { transform: `translate(${x}px, ${y}px) scale(.4)`, opacity: 1 },
+        { transform: `translate(${x + rand(-60, 60)}px, ${y - 120}px) scale(1.5)`, opacity: 0 },
+      ], { duration: 1100, easing: 'ease-out', fill: 'forwards' });
+      setTimeout(() => el.remove(), 1150);
     }
 
-    function hit(lane, ts) {
+    // ---------- движения оленихи ----------
+    let lockPose = false;
+    function startMove(lane, hold) {
+      if (lockPose) return;
+      const L = LANES[lane];
+      const pose = hold ? L.hold : L.tap;
+      if (!hold && lane === 0) spinTarget -= Math.PI;
+      move = { pose, t: 0, dur: hold ? 99 : 0.6, hold, lane, twerk: pose === 'drop' || pose === 'bend' };
+      if (pose === 'kiss') { emote('💋'); winkT = 0.35; }
+      if (pose === 'bend' && Math.random() < 0.5) emote('🍑');
+    }
+    function endHoldMove() {
+      if (move && move.hold) move = { ...move, hold: false, dur: 0.45, t: 0.45 * 0.7 };
+    }
+    function slip() {
+      if (lockPose) return;
+      move = { pose: 'slip', t: 0, dur: 0.8 };
+    }
+
+    // ---------- ввод: колонки целиком ----------
+    const active = new Map(); // pointerId → удерживаемая нота
+    function laneAt(x) { return Math.max(0, Math.min(3, Math.floor(((x - laneLeft) / laneW) * 4))); }
+    function hit(lane, ts, pid = 'k' + lane) {
       if (finished || destroyed) return;
-      // учитываем, на сколько опоздал обработчик касания (лаги телефона)
       const late = ts ? Math.min(0.25, Math.max(0, (performance.now() - ts) / 1000)) : 0;
       const now = songTime() - late;
-      const btn = wrap.querySelectorAll('.d-btn')[lane];
-      btn.classList.add('down');
-      setTimeout(() => btn.classList.remove('down'), 90);
+      cols[lane].classList.add('down');
       let best = null;
       for (const n of notes) {
-        if (n.done || n.lane !== lane) continue;
-        const d = Math.abs(n.t - now);
-        if (d <= WIN_MISS && (!best || d < Math.abs(best.t - now))) best = n;
-        if (n.t - now > WIN_MISS) break;
+        if (n.done || n.holding || n.lane !== lane) continue;
+        if (now >= n.t - EARLY && now <= n.t + LATE) { best = n; break; }
+        if (n.t - now > EARLY) break;
       }
       if (!best) return; // пустое нажатие не штрафуем
-      const d = Math.abs(best.t - now);
-      best.done = true;
-      judged++;
-      if (best.el) { best.el.classList.add('hit'); const el = best.el; setTimeout(() => el.remove(), 200); best.el = null; }
-      if (d <= WIN_PERFECT) {
-        score += 1; combo++;
-        flashRec(lane, 'perfect');
-        music.fx(880, 1320, 0.08, 'triangle', 0.05);
-        if (Math.random() < 0.3) tipFish();
-      } else if (d <= WIN_GOOD) {
-        score += 0.6; combo++;
-        flashRec(lane, 'good');
+      const q = Math.abs(best.t - now) <= PERFECT ? 1 : 0.8;
+      flashPad(lane, q === 1 ? 'perfect' : 'good');
+      if (q === 1) music.fx(880, 1320, 0.08, 'triangle', 0.05);
+      if (best.dur) {
+        best.holding = true;
+        best.q = q;
+        active.set(pid, best);
+        if (best.el) best.el.classList.add('holding');
+        startMove(lane, true);
       } else {
-        miss(lane);
-        return;
+        best.done = true;
+        score += q;
+        if (best.el) { best.el.classList.add('hit'); const el = best.el; setTimeout(() => el.remove(), 200); best.el = null; }
+        good();
+        startMove(lane, false);
+        if (q === 1 && Math.random() < 0.25) tipFish();
       }
-      doMove(lane, true);
-      maxCombo = Math.max(maxCombo, combo);
-      if (COMBO_SHOUTS[combo]) shout(COMBO_SHOUTS[combo]);
-      else if (combo >= 3 && Math.random() < 0.22) say('🐧 ' + pick(HOT_LINES));
       updateMeter(true);
     }
-
+    function finishHold(n, now) {
+      const frac = now >= n.t + n.dur - 0.25 ? 1 : Math.max(0, Math.min(1, (now - n.t) / n.dur));
+      n.done = true;
+      n.holding = false;
+      score += 0.5 * n.q + 0.5 * frac;
+      if (n.el) { n.el.classList.add('hit'); const el = n.el; setTimeout(() => el.remove(), 200); n.el = null; }
+      endHoldMove();
+      if (frac > 0.6) { good(); emote(pick(['🔥', '😍', '💦'])); } else { combo = 0; }
+      updateMeter(true);
+    }
+    function release(pid) {
+      const n = active.get(pid);
+      active.delete(pid);
+      if (n && n.holding) finishHold(n, songTime());
+    }
+    function good() {
+      combo++;
+      maxCombo = Math.max(maxCombo, combo);
+      if (COMBO_SHOUTS[combo]) shout(COMBO_SHOUTS[combo]);
+      else if (combo >= 3 && Math.random() < 0.2) say('🐧 ' + pick(HOT_LINES));
+    }
     function shout(text) {
       say(text, true);
       const st = $('.d-strobe');
@@ -296,17 +359,15 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       st.classList.add('on');
       music.fx(660, 1320, 0.25, 'square', 0.05);
     }
-
     function miss(lane) {
       combo = 0;
-      flashRec(lane, 'miss');
-      music.fx(200, 90, 0.2, 'sawtooth', 0.05);
-      doMove(0, false);
+      flashPad(lane, 'miss');
+      music.fx(200, 90, 0.2, 'sawtooth', 0.04);
+      slip();
       for (const p of crowd) p.greed = 1;
       if (Math.random() < 0.45) say('🐧 ' + pick(MISS_LINES));
       updateMeter(false);
     }
-
     function tipFish() {
       const p = pick(crowd);
       const f = makeFish();
@@ -316,20 +377,28 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       tips.push({ m: f, vx: (tx - f.position.x) / T, vz: (tz - f.position.z) / T, vy: (0.35 - 1.6 + 0.5 * G * T * T) / T, G, life: 3, landed: false });
     }
 
-    // ---------- ввод ----------
-    wrap.querySelectorAll('.d-btn').forEach((b) => {
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); hit(Number(b.dataset.i), e.timeStamp); });
+    lanesEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      hit(laneAt(e.clientX), e.timeStamp, e.pointerId);
     });
+    const onUp = (e) => {
+      for (const c of cols) c.classList.remove('down');
+      release(e.pointerId);
+    };
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     const onKey = (e) => {
-      if (e.repeat) return;
       const i = LANES.findIndex((l) => l.codes.includes(e.code));
-      if (i >= 0) { e.preventDefault(); hit(i, e.timeStamp); }
+      if (i < 0) return;
+      e.preventDefault();
+      if (e.type === 'keydown') { if (!e.repeat) hit(i, e.timeStamp); }
+      else { cols[i].classList.remove('down'); release('k' + i); }
     };
     window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
 
     // ---------- цикл ----------
     let last = performance.now(), raf = 0, time = 0;
-    const pose = { ...POSES.idle };
     function frame(nowMs) {
       if (destroyed) return;
       raf = requestAnimationFrame(frame);
@@ -338,46 +407,45 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       time += dt;
       const now = songTime();
 
-      // отсчёт
-      const cnt = countEl;
       if (now < 0) {
         const n = Math.ceil(-now);
-        cnt.textContent = n <= 3 ? String(n) : '';
-        cnt.style.display = '';
-      } else if (cnt.style.display !== 'none') {
-        cnt.textContent = 'ТАНЦУЙ!';
-        if (now > 0.6) cnt.style.display = 'none';
+        countEl.textContent = n <= 3 ? String(n) : '';
+        countEl.style.display = '';
+      } else if (countEl.style.display !== 'none') {
+        countEl.textContent = 'ТАНЦУЙ!';
+        if (now > 0.6) countEl.style.display = 'none';
       }
 
-      // стрелки летят от края к кольцу
+      // плитки: создаём заранее, едут сами (анимация браузера на отдельном потоке)
       for (const n of notes) {
         if (n.done) continue;
         const until = n.t - now;
         if (until > TRAVEL) break;
-        if (!n.el && until > -WIN_MISS) {
-          // анимацию ведёт сам браузер (на отдельном потоке) — стрелки едут плавно даже при лагах
-          n.el = document.createElement('div');
-          n.el.className = 'd-note';
-          n.el.style.setProperty('--c', LANES[n.lane].color);
-          n.el.textContent = LANES[n.lane].key;
-          field.appendChild(n.el);
-          const [sx, sy] = startPos(n.lane), [tx, ty] = recPos[n.lane];
-          const ox = tx + (tx - sx) * (WIN_MISS / TRAVEL), oy = ty + (ty - sy) * (WIN_MISS / TRAVEL);
-          const total = TRAVEL + WIN_MISS;
-          const a = n.el.animate([
-            { transform: `translate(${sx}px, ${sy}px)` },
-            { transform: `translate(${tx}px, ${ty}px)`, offset: TRAVEL / total },
-            { transform: `translate(${ox}px, ${oy}px)` },
-          ], { duration: total * 1000, easing: 'linear', fill: 'forwards' });
-          a.currentTime = Math.max(0, (TRAVEL - until) * 1000);
+        if (!n.el && !n.holding && until > -LATE) {
+          const h = n.dur ? Math.round(n.dur * speed) : tapH;
+          const el = document.createElement('div');
+          el.className = 'd-tile' + (n.dur ? ' long' : '');
+          el.style.setProperty('--c', LANES[n.lane].color);
+          el.style.left = `calc(${n.lane * 25}% + 4px)`;
+          el.style.height = h + 'px';
+          el.innerHTML = n.dur ? `<span>${LANES[n.lane].icon}</span><b>ДЕРЖИ</b>` : `<span>${LANES[n.lane].icon}</span>`;
+          clip.appendChild(el);
+          const L = hitY - fieldTop;
+          const a = el.animate([
+            { transform: `translateY(${-h}px)` },
+            { transform: `translateY(${L}px)` },
+          ], { duration: ((L + h) / speed) * 1000, easing: 'linear', fill: 'forwards' });
+          a.currentTime = Math.max(0, (now - (n.t - TRAVEL)) * 1000);
+          n.el = el;
         }
-        if (until < -WIN_MISS) {
+        if (n.holding) {
+          if (now >= n.t + n.dur) {
+            for (const [k, v] of active) if (v === n) active.delete(k);
+            finishHold(n, now);
+          }
+        } else if (until < -LATE) {
           n.done = true;
-          judged++;
-          n.el.classList.add('gone');
-          const el = n.el;
-          setTimeout(() => el.remove(), 250);
-          n.el = null;
+          if (n.el) { n.el.classList.add('gone'); const el = n.el; setTimeout(() => el.remove(), 400); n.el = null; }
           miss(n.lane);
         }
       }
@@ -385,40 +453,47 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       // ---------- олениха ----------
       const beat = now / beatLen;
       const ph = beat * Math.PI;
+      if (move && move.hold && move.pose === 'spin') spinTarget -= dt * 5; // зажата 🌀 — крутится вокруг шеста
       spin += (spinTarget - spin) * Math.min(1, dt * 7);
       orbit.rotation.y = spin + Math.sin(ph * 0.5) * 0.25;
-      let p = POSES.idle, s = 0;
+      let p, s = 0;
       if (move) {
         move.t += dt;
-        const k = Math.min(1, move.t / move.dur);
-        s = ease(k);
-        p = blendPose(POSES.idle, POSES[move.pose], s);
-        if (k >= 1) move = null;
+        if (move.hold) s = Math.min(1, move.t / 0.15);
+        else {
+          const k = Math.min(1, move.t / move.dur);
+          s = ease(k);
+          if (k >= 1) move = null;
+        }
+        p = move ? blendPose(POSES.idle, POSES[move.pose], s) : blendPose(POSES.idle, POSES.idle, 0);
       } else p = blendPose(POSES.idle, POSES.idle, 0);
       const calm = 1 - s;
-      // покачивание бёдрами и «волна» телом в такт — поверх любой позы
       const sway = Math.sin(ph), wave = (o) => Math.sin(ph * 2 - o);
-      p.hips = [p.hips[0] + wave(0) * 0.12 * calm, p.hips[1] + sway * 0.35 * calm, p.hips[2] + sway * 0.22 * calm];
-      p.spine = [p.spine[0] - wave(0.8) * 0.14, p.spine[1] - sway * 0.2 * calm, p.spine[2] - sway * 0.16 * calm];
-      p.chest = [p.chest[0] - wave(1.6) * 0.12, p.chest[1], p.chest[2] - sway * 0.1 * calm];
+      // бёдрами восьмёркой + волна телом снизу вверх
+      p.hips = [p.hips[0] + wave(0) * 0.14 * calm, p.hips[1] + sway * 0.4 * calm, p.hips[2] + sway * 0.26 * calm];
+      p.spine = [p.spine[0] - wave(0.8) * 0.16, p.spine[1] - sway * 0.22 * calm, p.spine[2] - sway * 0.18 * calm];
+      p.chest = [p.chest[0] - wave(1.6) * 0.14, p.chest[1] + Math.sin(ph * 2) * 0.08, p.chest[2] - sway * 0.1 * calm];
       p.neck = [p.neck[0] + wave(2.4) * 0.12, p.neck[1], p.neck[2]];
-      p.head = [p.head[0], p.head[1] + Math.sin(ph * 0.5) * 0.3 * calm, p.head[2] + sway * 0.15];
-      p.shL = [p.shL[0], p.shL[1], p.shL[2] + Math.sin(ph * 0.5) * 0.5 * calm]; // свободная рука гладит себя
-      p.thL = [p.thL[0] - Math.max(0, sway) * 0.3 * calm, p.thL[1], p.thL[2]];
-      p.knL = [p.knL[0] + Math.max(0, sway) * 0.5 * calm, p.knL[1], p.knL[2]];
-      if (move && move.twerk) p.hips = [p.hips[0] + Math.sin(move.t * 50) * 0.18 * s, p.hips[1], p.hips[2]];
+      p.head = [p.head[0], p.head[1] + Math.sin(ph * 0.5) * 0.3 * calm, p.head[2] + sway * 0.18];
+      p.shL = [p.shL[0], p.shL[1], p.shL[2] + Math.sin(ph * 0.5) * 0.5 * calm];
+      p.thL = [p.thL[0] - Math.max(0, sway) * 0.35 * calm, p.thL[1], p.thL[2]];
+      p.knL = [p.knL[0] + Math.max(0, sway) * 0.55 * calm, p.knL[1], p.knL[2]];
+      if (move && move.twerk) p.hips = [p.hips[0] + Math.sin(time * 48) * 0.2 * s, p.hips[1], p.hips[2]];
       applyPose(doe, p);
-      doe.J.hips.position.x = sway * 0.07 * calm;
+      doe.J.hips.position.x = sway * 0.08 * calm;
       doe.root.position.y = p.lift;
       doe.root.rotation.z = p.flip;
       doe.root.rotation.x = p.lean;
-      doe.root.rotation.y = -0.35 + Math.sin(ph * 0.5) * 0.2 * calm;
+      doe.root.rotation.y = -0.35 + p.turn + Math.sin(ph * 0.5) * 0.2 * calm;
       doe.nose.material.emissiveIntensity = 1 + Math.sin(time * 10) * 0.6;
-      // гирлянда-купальник мигает в такт
+      // подмигивание
+      winkT -= dt;
+      if (Math.random() < dt * 0.25) winkT = 0.3;
+      doe.lids[0].rotation.x = winkT > 0 ? 1.65 : 0.75 + Math.sin(time * 1.3) * 0.08;
+      doe.lids[1].rotation.x = 0.75 + Math.sin(time * 1.3) * 0.08;
       const bstep = Math.floor(beat * 2);
       doe.bulbs.forEach((b, i) => b.material.color.setHex((bstep + i) % 3 === 0 ? 0x333333 : b.userData.c));
 
-      // публика: хлопает на сильную долю, на промах тянется вилкой
       for (const c of crowd) {
         const clap = Math.max(0, Math.cos(beat * Math.PI * 2)) ** 6;
         c.greed = Math.max(0, c.greed - dt * 0.8);
@@ -427,10 +502,8 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
         c.flippers[1].rotation.x = -c.greed * 1.6;
         c.g.rotation.x = c.greed * 0.35;
         c.g.position.y = Math.abs(Math.sin(ph)) * 0.08;
-        for (const e of c.eyes) e.scale.setScalar(1 + c.greed * 0.8 + heat * 0.4);
+        for (const e of c.eyes) e.scale.setScalar(1 + c.greed * 0.8 + heat * 0.5);
       }
-
-      // чаевые-рыбы
       for (let i = tips.length - 1; i >= 0; i--) {
         const f = tips[i];
         if (!f.landed) {
@@ -443,7 +516,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
         if (f.life <= 0) { scene.remove(f.m); tips.splice(i, 1); }
       }
 
-      // световое шоу
       heat += (Math.min(1, combo / 15) - heat) * Math.min(1, dt * 3);
       const pulse = Math.max(0, Math.cos(beat * Math.PI * 2)) ** 4;
       const sp = 1 + heat * 2;
@@ -461,12 +533,10 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       bulbs.forEach((b, i) => (b.visible = (bstep + i) % 3 !== 0));
       sayT -= dt;
 
-      // камера смотрит на олениху; на смелых приёмах чуть наезжает
       const zoom = move && move.pose === 'invert' ? 0.6 : 0;
-      const dist = (W < H ? 4.9 : 4.6) + zoom - heat * 0.4;
+      const dist = (W < H * 1.1 ? 5.8 : 5.0) + zoom - heat * 0.4;
       camera.position.set(FOCUS.x + Math.sin(time * 0.35) * 0.6, FOCUS.y + 0.3, dist);
       camera.lookAt(FOCUS);
-
       renderer.render(scene, camera);
       if (!finished && now > song.duration - 0.2 && notes.every((n) => n.done)) finish();
     }
@@ -506,11 +576,15 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       renderer.setPixelRatio(prevPR);
       window.removeEventListener('resize', resize);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       wrap.remove();
     }
 
     // для автотестов
-    window.__dance = { hit, notes, songTime, get score() { return score; }, total, finish: () => { notes.forEach((n) => (n.done = true)); }, pose: (name) => { lockPose = true; move = { pose: name, t: 30, dur: 99, twerk: name === "drop" }; } };
+    window.__dance = { hit, release, notes, songTime, get score() { return score; }, total, finish: () => { notes.forEach((n) => (n.done = true)); },
+      pose: (name) => { lockPose = true; move = { pose: name, t: 0.2, dur: 99, hold: true, twerk: name === 'drop' || name === 'bend' }; } };
   });
 }

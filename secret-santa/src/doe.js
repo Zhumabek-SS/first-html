@@ -20,7 +20,9 @@ function capsule(parent, r, len, mat) {
 export function makeDoe() {
   const root = new THREE.Group();
   const fur = M(0xa86b3c), cream = M(0xf3dcc0), dark = M(0x2a1a10), wire = M(0x1f5130);
+  const stock = new THREE.MeshPhongMaterial({ color: 0x1a0812, specular: 0x884466, shininess: 60 });
   const bulbs = [];
+  const lids = [];
   const bulb = (parent, x, y, z, r = 0.028) => {
     const c = BULB_COLS[bulbs.length % BULB_COLS.length];
     const b = mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: c }), x, y, z, parent);
@@ -31,8 +33,9 @@ export function makeDoe() {
 
   // таз и попа
   const hips = joint(root, 0, 1.02, 0);
-  mesh(new THREE.SphereGeometry(0.25, 16, 12), fur, 0, 0, 0, hips).scale.set(1.35, 0.85, 1.0);
-  for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.17, 14, 10), fur, s * 0.11, -0.04, -0.12, hips);
+  mesh(new THREE.SphereGeometry(0.25, 16, 12), fur, 0, 0, 0, hips).scale.set(1.5, 0.88, 1.05);
+  // круглая попа
+  for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.2, 16, 12), fur, s * 0.12, -0.05, -0.15, hips);
   mesh(new THREE.SphereGeometry(0.06, 8, 8), cream, 0, 0.05, -0.29, hips); // хвостик
   // трусики из гирлянды: пояс + треугольник спереди
   const belt = mesh(new THREE.TorusGeometry(0.31, 0.012, 6, 32), wire, 0, -0.02, 0, hips);
@@ -46,18 +49,18 @@ export function makeDoe() {
 
   // талия, грудная клетка, грудь
   const spine = joint(hips, 0, 0.13, 0);
-  mesh(new THREE.SphereGeometry(0.17, 14, 10), fur, 0, 0.1, 0, spine).scale.set(1, 1.5, 0.82);
-  mesh(new THREE.SphereGeometry(0.13, 12, 10), cream, 0, 0.08, 0.06, spine).scale.set(0.9, 1.5, 0.7);
+  mesh(new THREE.SphereGeometry(0.17, 14, 10), fur, 0, 0.1, 0, spine).scale.set(0.82, 1.5, 0.74); // осиная талия
+  mesh(new THREE.SphereGeometry(0.13, 12, 10), cream, 0, 0.08, 0.05, spine).scale.set(0.75, 1.5, 0.65);
   const chest = joint(spine, 0, 0.27, 0);
   mesh(new THREE.SphereGeometry(0.22, 16, 12), fur, 0, 0.08, 0, chest).scale.set(1.12, 1.05, 0.88);
   for (const s of [-1, 1]) {
-    const b = mesh(new THREE.SphereGeometry(0.13, 14, 10), fur, s * 0.1, 0.05, 0.14, chest);
-    b.scale.set(1, 0.95, 0.9);
-    // «лифчик» из гирлянды: огоньки закрывают грудь
-    bulb(chest, s * 0.105, 0.06, 0.265, 0.04);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      bulb(chest, s * 0.105 + Math.cos(a) * 0.065, 0.06 + Math.sin(a) * 0.065, 0.245, 0.024);
+    const b = mesh(new THREE.SphereGeometry(0.155, 16, 12), fur, s * 0.105, 0.04, 0.15, chest);
+    b.scale.set(1, 0.95, 0.92);
+    // «лифчик» из гирлянды: огоньки закрывают соски
+    bulb(chest, s * 0.11, 0.05, 0.295, 0.042);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      bulb(chest, s * 0.11 + Math.cos(a) * 0.075, 0.05 + Math.sin(a) * 0.075, 0.27, 0.024);
     }
     // бретельки к шее
     const strap = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.26, 4), wire, s * 0.08, 0.22, 0.14, chest);
@@ -75,10 +78,15 @@ export function makeDoe() {
   mesh(new THREE.SphereGeometry(0.19, 16, 12), fur, 0, 0.04, 0, head).scale.set(1, 1.05, 1.1);
   mesh(new THREE.SphereGeometry(0.12, 14, 10), cream, 0, -0.04, 0.16, head).scale.set(1, 0.85, 1.1);
   const nose = mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshLambertMaterial({ color: 0xff2020, emissive: 0xff1010, emissiveIntensity: 1 }), 0, -0.01, 0.29, head);
-  mesh(new THREE.SphereGeometry(0.05, 10, 6), M(0xd0103a), 0, -0.11, 0.24, head).scale.set(1.3, 0.45, 0.6); // губы
+  mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshPhongMaterial({ color: 0xd0103a, specular: 0xffffff, shininess: 90 }), 0, -0.11, 0.245, head).scale.set(1.6, 0.62, 0.7); // пухлые губы
   for (const s of [-1, 1]) {
     mesh(new THREE.SphereGeometry(0.055, 10, 8), M(0xffffff), s * 0.085, 0.08, 0.15, head);
     mesh(new THREE.SphereGeometry(0.032, 8, 8), M(0x111111), s * 0.088, 0.08, 0.195, head);
+    // томные веки (полуприкрыты; одним подмигивает)
+    const lid = joint(head, s * 0.085, 0.08, 0.15);
+    mesh(new THREE.SphereGeometry(0.06, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0x8a5530), 0, 0, 0, lid);
+    lid.rotation.x = 0.75;
+    lids.push(lid);
     for (let k = 0; k < 3; k++) { // ресницы
       const l = mesh(new THREE.BoxGeometry(0.008, 0.05, 0.008), M(0x111111), s * (0.06 + k * 0.025), 0.14, 0.18, head);
       l.rotation.z = -s * (0.3 + k * 0.35);
@@ -115,6 +123,13 @@ export function makeDoe() {
     capsule(kn, 0.06, 0.36, fur);
     mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.09, 8), dark, 0, -0.47, 0.01, kn);
     mesh(new THREE.BoxGeometry(0.03, 0.1, 0.03), M(0xff2d55), 0, -0.5, -0.04, kn); // красный каблук
+    // чулки до бедра + подвязка из огоньков
+    capsule(kn, 0.066, 0.36, stock);
+    mesh(new THREE.CylinderGeometry(0.093, 0.072, 0.26, 12), stock, 0, -0.32, 0, th);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      bulb(th, Math.sin(a) * 0.097, -0.19, Math.cos(a) * 0.097, 0.02);
+    }
     return [th, kn];
   };
   const [thL, knL] = leg(1);
@@ -129,7 +144,7 @@ export function makeDoe() {
 
   root.traverse((o) => { if (o.isMesh) o.castShadow = false; });
   const J = { hips, spine, chest, neck, head, shL, elL, shR, elR, thL, knL, thR, knR };
-  return { root, J, bulbs, nose };
+  return { root, J, bulbs, nose, lids };
 }
 
 // ---------- позы ----------
@@ -163,6 +178,20 @@ export const POSES = {
     shR: [0, 0, -2.5], elR: [0, 0, -0.3], shL: [-0.4, 0, 0.8], elL: [-1.2, 0, 0],
     thL: [-1.35, 0, 0.75], knL: [2.25, 0, 0], thR: [-1.35, 0, -0.75], knR: [2.25, 0, 0],
   },
+  // наклон спиной к публике, попа вверх (тверк)
+  bend: {
+    turn: Math.PI * 0.85,
+    hips: [0.5, 0, 0], spine: [0.55, 0, 0], chest: [0.35, 0, 0], neck: [-0.5, 0, 0], head: [-0.6, 0.6, 0],
+    shR: [0, 0, -2.6], elR: [0, 0, -0.3], shL: [-1.2, 0, 0.3], elL: [-0.4, 0, 0],
+    thL: [-0.45, 0, 0.18], knL: [0.25, 0, 0], thR: [-0.45, 0, -0.18], knR: [0.25, 0, 0],
+  },
+  // воздушный поцелуй публике
+  kiss: {
+    hips: [0, 0, 0.25], chest: [-0.15, 0, -0.1], head: [0.1, 0.25, 0.25],
+    shR: [0, 0, -2.75], elR: [0, 0, -0.2],
+    shL: [-1.5, 0.3, -0.3], elL: [-1.9, 0, 0],
+    thL: [-0.5, 0, 0.1], knL: [0.9, 0, 0], thR: [0.05, 0, -0.05],
+  },
   // промах: поскользнулась и шлёпнулась
   slip: {
     lift: -0.55, lean: -0.5,
@@ -178,7 +207,7 @@ export function blendPose(a, b, t) {
     const x = a[j] || [0, 0, 0], y = b[j] || [0, 0, 0];
     out[j] = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
   }
-  for (const k of ['lift', 'flip', 'lean']) out[k] = (a[k] || 0) + ((b[k] || 0) - (a[k] || 0)) * t;
+  for (const k of ['lift', 'flip', 'lean', 'turn']) out[k] = (a[k] || 0) + ((b[k] || 0) - (a[k] || 0)) * t;
   return out;
 }
 
