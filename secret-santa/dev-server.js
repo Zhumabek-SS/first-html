@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const handler = require('./api/room');
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.mp3': 'audio/mpeg' };
 const PORT = process.env.PORT || 3000;
 
 http

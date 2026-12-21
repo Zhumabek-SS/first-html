@@ -1,4 +1,5 @@
 // Тайный Санта: микро-сайт (имя → счётчик → 3D-игра).
+import { music } from './music.js';
 const $ = (id) => document.getElementById(id);
 const AVATARS = ['🦌', '⛄', '🐧', '🧝'];
 
@@ -115,6 +116,7 @@ function render(s) {
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
   if (myTarget) $('resultName').textContent = myTarget;
   $('btnShare').hidden = s.drawn;
+  $('secretNote').hidden = !(s.drawn && s.joined);
   if (s.drawn && s.joined && s.iRevealed && !myTarget) loadTarget();
 }
 
@@ -168,7 +170,10 @@ $('btnNewRoom').onclick = () => {
 };
 
 $('btnReset').onclick = async () => {
-  if (!confirm('Сбросить игру для ВСЕХ? Имена и жеребьёвка удалятся.')) return;
+  if (S && S.drawn) {
+    const w = prompt('Жеребьёвка уже прошла. Сброс удалит её у ВСЕХ, и придётся записываться заново.\nЧтобы подтвердить, напиши: СБРОС');
+    if ((w || '').trim().toUpperCase() !== 'СБРОС') return;
+  } else if (!confirm('Сбросить игру для ВСЕХ? Имена удалятся.')) return;
   try { myTarget = null; render(await api('POST', { action: 'reset' })); toast('Игра сброшена'); }
   catch (e) { toast(errText(e)); }
 };
@@ -194,6 +199,7 @@ async function openGame() {
   root.hidden = false;
   document.body.style.overflow = 'hidden';
   gameMod.startGame(root, {
+    music,
     onKill: async () => {
       const r = await api('POST', { action: 'reveal' });
       myTarget = r.target;
@@ -202,6 +208,7 @@ async function openGame() {
     },
     onExit: () => {
       root.hidden = true;
+      music.play('jingle');
       document.body.style.overflow = '';
       refresh();
     },
@@ -209,6 +216,30 @@ async function openGame() {
 }
 $('btnPlay').onclick = openGame;
 $('btnReplay').onclick = openGame;
+
+// ---------- музыка ----------
+const musicBtn = $('btnMusic');
+const syncMusic = () => (musicBtn.textContent = music.enabled ? '🔊' : '🔇');
+syncMusic();
+musicBtn.onclick = (e) => {
+  e.stopPropagation();
+  music.setEnabled(!music.enabled);
+  if (music.enabled && $('game').hidden) music.play('jingle');
+  syncMusic();
+};
+// браузеры дают включить звук только после первого касания
+const kick = () => {
+  if ($('game').hidden) music.play('jingle');
+  window.removeEventListener('pointerdown', kick);
+  window.removeEventListener('keydown', kick);
+};
+window.addEventListener('pointerdown', kick);
+window.addEventListener('keydown', kick);
+document.addEventListener('visibilitychange', () => {
+  if (!music.ctx) return;
+  if (document.hidden) music.ctx.suspend();
+  else music.ctx.resume();
+});
 
 // ---------- старт и опрос ----------
 refresh();

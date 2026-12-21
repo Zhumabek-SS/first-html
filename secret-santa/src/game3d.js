@@ -1,211 +1,47 @@
 // 3D-игра «Олень против пингвинов». Собирается в game3d.bundle.js (npm run bundle).
 import * as THREE from 'three';
+import { M, mesh, makeReindeer, makePenguin, makeFish, makeTree, makeGift, rand } from './models.js';
+import { runDance } from './dance.js';
 
 const R = 14; // радиус арены
 const TAU = Math.PI * 2;
-const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerpAngle = (a, b, t) => {
-  let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+  const d = (((b - a + Math.PI) % TAU) + TAU) % TAU - Math.PI;
   return a + d * t;
 };
 
-// ---------- звук ----------
-const Sfx = {
-  ctx: null,
-  init() {
-    if (!this.ctx) try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-  },
-  tone(f1, f2, dur, type = 'sine', vol = 0.12, delay = 0) {
-    const c = this.ctx;
-    if (!c) return;
-    const t = c.currentTime + delay;
-    const o = c.createOscillator(), g = c.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f1, t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + dur);
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(c.destination);
-    o.start(t);
-    o.stop(t + dur + 0.05);
-  },
-  swing() { this.tone(300, 120, 0.18, 'triangle', 0.08); },
-  bonk() { this.tone(220, 90, 0.15, 'square', 0.1); this.tone(1400, 1800, 0.08, 'sine', 0.06, 0.02); },
-  squeak() { this.tone(1200, 1900, 0.12, 'sine', 0.07, 0.05); },
-  slap() { this.tone(500, 80, 0.2, 'sawtooth', 0.08); },
-  throw() { this.tone(700, 400, 0.12, 'sine', 0.04); },
-  win() { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, f, 0.35, 'triangle', 0.1, i * 0.12)); },
-};
+// ---------- баланс ----------
+const DEER_HP = 100;
+const FISH_DMG = 14;
+const BIG_FISH_DMG = 22;
+const PENG_HP = 8;
 
 const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
 
-// ---------- модели ----------
-const M = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
-function mesh(geo, mat, x = 0, y = 0, z = 0, parent) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  if (parent) parent.add(m);
-  return m;
-}
-
-function makeReindeer() {
-  const root = new THREE.Group();
-  const g = new THREE.Group();
-  root.add(g);
-  const brown = M(0x9a6232), dark = M(0x4a2c14), cream = M(0xf0dcc0), black = M(0x111111);
-  const body = mesh(new THREE.CapsuleGeometry(0.45, 0.9, 6, 14), brown, 0, 1.05, 0, g);
-  body.rotation.x = Math.PI / 2;
-  mesh(new THREE.SphereGeometry(0.36, 14, 10), cream, 0, 0.95, 0.2, g).scale.set(0.9, 0.7, 1.2);
-  const legs = [];
-  for (const [x, z] of [[-0.25, 0.45], [0.25, 0.45], [-0.25, -0.45], [0.25, -0.45]]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, 0.9, z);
-    g.add(pivot);
-    mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.8, 8), brown, 0, -0.4, 0, pivot);
-    mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.14, 8), dark, 0, -0.82, 0, pivot);
-    legs.push(pivot);
-  }
-  const neck = mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.7, 10), brown, 0, 1.5, 0.62, g);
-  neck.rotation.x = 0.5;
-  const head = new THREE.Group();
-  head.position.set(0, 1.9, 0.85);
-  g.add(head);
-  mesh(new THREE.SphereGeometry(0.32, 16, 12), brown, 0, 0, 0, head);
-  mesh(new THREE.SphereGeometry(0.22, 14, 10), cream, 0, -0.08, 0.26, head).scale.set(1, 0.85, 1.1);
-  const nose = mesh(new THREE.SphereGeometry(0.1, 12, 10), new THREE.MeshLambertMaterial({ color: 0xff2020, emissive: 0xff1010, emissiveIntensity: 1.2 }), 0, -0.02, 0.5, head);
-  for (const s of [-1, 1]) {
-    mesh(new THREE.SphereGeometry(0.06, 10, 8), black, s * 0.14, 0.1, 0.26, head);
-    mesh(new THREE.SphereGeometry(0.02, 6, 6), M(0xffffff), s * 0.13, 0.13, 0.31, head);
-    const ear = mesh(new THREE.SphereGeometry(0.1, 8, 6), brown, s * 0.3, 0.12, -0.05, head);
-    ear.scale.set(1.6, 0.6, 0.8);
-    // рога
-    const a = new THREE.Group();
-    a.position.set(s * 0.16, 0.28, -0.05);
-    a.rotation.z = -s * 0.4;
-    head.add(a);
-    mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.55, 6), dark, 0, 0.27, 0, a);
-    const b1 = mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.3, 6), dark, s * 0.1, 0.3, 0.05, a);
-    b1.rotation.z = -s * 0.9;
-    const b2 = mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.25, 6), dark, -s * 0.07, 0.48, 0.02, a);
-    b2.rotation.z = s * 0.8;
-  }
-  // шарф
-  const scarf = mesh(new THREE.TorusGeometry(0.27, 0.08, 8, 16), M(0xd62839), 0, 1.6, 0.68, g);
-  scarf.rotation.x = Math.PI / 2 + 0.5;
-  mesh(new THREE.BoxGeometry(0.14, 0.4, 0.06), M(0xd62839), 0.18, 1.4, 0.9, g).rotation.z = 0.3;
-  mesh(new THREE.SphereGeometry(0.12, 8, 8), cream, 0, 1.15, -0.95, g);
-  // бита
-  const bat = new THREE.Group();
-  bat.position.set(0.5, 1.35, 0.35);
-  bat.rotation.order = 'YXZ';
-  g.add(bat);
-  const batMesh = mesh(new THREE.CylinderGeometry(0.11, 0.045, 1.4, 10), M(0xc08a4a), 0, 0, 0.75, bat);
-  batMesh.rotation.x = Math.PI / 2;
-  mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), M(0x222222), 0, 0, 0.06, bat).rotation.x = Math.PI / 2;
-  mesh(new THREE.SphereGeometry(0.09, 8, 8), dark, 0, 0, 0, bat); // «копыто» держит биту
-  return { root, g, legs, head, bat, nose };
-}
-
-const SCARVES = [0x2a9d8f, 0x4361ee, 0xe9c46a];
-
-function makePenguin(i) {
-  const root = new THREE.Group();
-  const g = new THREE.Group();
-  root.add(g);
-  const black = M(0x1d2433), white = M(0xffffff), orange = M(0xff9f1c), red = M(0xd62839);
-  mesh(new THREE.SphereGeometry(0.55, 18, 14), black, 0, 0.75, 0, g).scale.set(1, 1.25, 0.95);
-  mesh(new THREE.SphereGeometry(0.45, 16, 12), white, 0, 0.7, 0.24, g).scale.set(0.85, 1.12, 0.6);
-  mesh(new THREE.SphereGeometry(0.38, 16, 12), black, 0, 1.55, 0, g);
-  mesh(new THREE.SphereGeometry(0.28, 14, 10), white, 0, 1.52, 0.18, g).scale.set(1, 0.9, 0.7);
-  for (const s of [-1, 1]) {
-    mesh(new THREE.SphereGeometry(0.06, 10, 8), M(0x000000), s * 0.12, 1.6, 0.36, g);
-    mesh(new THREE.SphereGeometry(0.02, 6, 6), white, s * 0.11, 1.63, 0.41, g);
-    mesh(new THREE.SphereGeometry(0.14, 10, 8), orange, s * 0.22, 0.06, 0.18, g).scale.set(1, 0.35, 1.5);
-  }
-  const beak = mesh(new THREE.ConeGeometry(0.09, 0.26, 10), orange, 0, 1.5, 0.46, g);
-  beak.rotation.x = Math.PI / 2;
-  const flippers = [];
-  for (const s of [-1, 1]) {
-    const p = new THREE.Group();
-    p.position.set(s * 0.52, 1.05, 0);
-    g.add(p);
-    const f = mesh(new THREE.SphereGeometry(0.2, 10, 8), black, s * 0.05, -0.3, 0, p);
-    f.scale.set(0.35, 1.4, 0.7);
-    flippers.push(p);
-  }
-  // колпак Санты
-  const hat = new THREE.Group();
-  hat.position.set(0, 1.82, 0);
-  hat.rotation.z = 0.25;
-  g.add(hat);
-  mesh(new THREE.TorusGeometry(0.3, 0.08, 8, 18), white, 0, 0, 0, hat).rotation.x = Math.PI / 2;
-  mesh(new THREE.ConeGeometry(0.3, 0.6, 14), red, 0, 0.32, 0, hat);
-  mesh(new THREE.SphereGeometry(0.09, 8, 8), white, 0, 0.64, 0, hat);
-  // шарф своего цвета, чтобы различать пингвинов
-  const sc = M(SCARVES[i % SCARVES.length]);
-  mesh(new THREE.TorusGeometry(0.38, 0.09, 8, 18), sc, 0, 1.2, 0, g).rotation.x = Math.PI / 2;
-  mesh(new THREE.BoxGeometry(0.14, 0.35, 0.06), sc, 0.2, 1.02, 0.36, g).rotation.z = 0.25;
-  // свои материалы для вспышки при ударе
-  const mats = [];
-  g.traverse((o) => {
-    if (o.isMesh) { o.material = o.material.clone(); mats.push(o.material); }
-  });
-  return { root, g, flippers, mats, color: SCARVES[i % SCARVES.length] };
-}
-
-function makeFish() {
-  const g = new THREE.Group();
-  const m = M(0x7fb8e0), fin = M(0xff8c42);
-  mesh(new THREE.SphereGeometry(0.22, 10, 8), m, 0, 0, 0, g).scale.set(0.6, 0.8, 1.6);
-  const tail = mesh(new THREE.ConeGeometry(0.18, 0.3, 4), fin, 0, 0, -0.42, g);
-  tail.rotation.x = -Math.PI / 2;
-  tail.scale.set(0.3, 1, 1);
-  mesh(new THREE.SphereGeometry(0.04, 6, 6), M(0x000000), 0.11, 0.06, 0.2, g);
-  return g;
-}
-
-function makeTree(scale = 1, lights = true) {
-  const g = new THREE.Group();
-  mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.6, 8), M(0x6b4423), 0, 0.3, 0, g);
-  const green = M(0x1f7a4d);
-  for (let i = 0; i < 3; i++) {
-    mesh(new THREE.ConeGeometry(1.2 - i * 0.3, 1.3, 10), green, 0, 1.0 + i * 0.7, 0, g);
-    mesh(new THREE.ConeGeometry(1.15 - i * 0.3, 0.25, 10), M(0xffffff), 0, 1.6 + i * 0.7, 0, g);
-  }
-  mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshLambertMaterial({ color: 0xffd166, emissive: 0xffb000, emissiveIntensity: 1 }), 0, 3.2, 0, g);
-  if (lights) {
-    const cols = [0xff4d6d, 0xffd166, 0x4cc9f0, 0x06d6a0];
-    for (let i = 0; i < 12; i++) {
-      const lvl = i % 3, a = i * 2.4;
-      const r = 1.0 - lvl * 0.3;
-      const c = cols[i % cols.length];
-      mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshLambertMaterial({ color: c, emissive: c, emissiveIntensity: 0.9 }), Math.cos(a) * r, 0.8 + lvl * 0.7, Math.sin(a) * r, g);
-    }
-  }
-  g.scale.setScalar(scale);
-  return g;
-}
-
-function makeGift(color, ribbon) {
-  const g = new THREE.Group();
-  mesh(new THREE.BoxGeometry(0.7, 0.6, 0.7), M(color), 0, 0.3, 0, g);
-  mesh(new THREE.BoxGeometry(0.72, 0.62, 0.14), M(ribbon), 0, 0.3, 0, g);
-  mesh(new THREE.BoxGeometry(0.14, 0.62, 0.72), M(ribbon), 0, 0.3, 0, g);
-  return g;
-}
-
-// ---------- игра ----------
 export function startGame(root, opts) {
-  const names = ['???', '???', '???'];
+  const music = opts.music;
+  const sfx = {
+    swing: () => music.fx(300, 120, 0.18, 'triangle', 0.08),
+    bonk: () => { music.fx(220, 90, 0.15, 'square', 0.1); music.fx(1400, 1800, 0.08, 'sine', 0.06, 0.02); },
+    squeak: () => music.fx(1200, 1900, 0.12, 'sine', 0.07, 0.05),
+    dodge: () => music.fx(500, 900, 0.12, 'sine', 0.05),
+    slap: () => music.fx(500, 80, 0.2, 'sawtooth', 0.1),
+    throw: () => music.fx(700, 400, 0.12, 'sine', 0.04),
+    rage: () => { music.fx(160, 90, 0.5, 'sawtooth', 0.08); music.fx(1800, 2400, 0.3, 'square', 0.03, 0.1); },
+    heart: () => { music.fx(70, 50, 0.12, 'sine', 0.25); music.fx(70, 50, 0.1, 'sine', 0.2, 0.18); },
+    die: () => { [392, 330, 262, 196].forEach((f, i) => music.fx(f, f * 0.97, 0.35, 'triangle', 0.1, i * 0.25)); },
+    win: () => [523, 659, 784, 1047, 1319].forEach((f, i) => music.fx(f, f, 0.35, 'triangle', 0.1, i * 0.12)),
+  };
+
   root.innerHTML = `
     <canvas class="g-canvas"></canvas>
     <div class="g-labels"></div>
+    <div class="g-vignette"></div>
     <div class="g-hud">
       <button class="g-pill g-exit" aria-label="Выйти">✕</button>
-      <div class="g-score">🐟 <b>0</b></div>
+      <div class="g-deerhp"><span>🦌</span><div class="g-bar"><i></i></div></div>
+      <button class="g-pill g-mute" aria-label="Звук">🔊</button>
     </div>
     <div class="g-hint">Подбеги к любому пингвину и бей битой!</div>
     <div class="g-joy"><div class="g-joy-base"><div class="g-joy-knob"></div></div></div>
@@ -216,10 +52,21 @@ export function startGame(root, opts) {
       <div class="g-card">
         <div class="g-emoji">🦌🏏🐧</div>
         <h2>Ты — олень Рудольф</h2>
-        <p>По арене бегают 3 пингвина. Под каждым спрятано имя.<br>Выбери любого и завали его битой. Когда у него закончится здоровье, увидишь имя того, кому даришь подарок.</p>
-        <p class="g-small">Пингвины кидаются рыбой. Это не больно, но сбивает с ног 🐟</p>
-        <p class="g-small">Управление: джойстик слева, удар справа. На компьютере: WASD + пробел.</p>
+        <p>На арене 3 пингвина, под каждым спрятано имя. Выбери любого и завали его битой. Под поверженным окажется тот, кому ты даришь подарок.</p>
+        <p class="g-small">⚠️ Пингвины кидаются рыбой, и теперь <b>это больно</b>. Раненые звереют: бегают быстрее и кидают по три рыбы сразу. Иногда уворачиваются.</p>
+        <p class="g-small">Если Рудольф падёт, придётся станцевать на шесте перед голодной публикой 💃</p>
+        <p class="g-small">Джойстик под левым пальцем, удар справа. На компьютере: WASD + пробел.</p>
         <button class="g-btn g-go">Погнали! 🎄</button>
+      </div>
+    </div>
+    <div class="g-modal g-dead" hidden>
+      <div class="g-card">
+        <div class="g-emoji">💀🦌</div>
+        <h2>Рудольф пал</h2>
+        <p>Пингвины уже повязали салфетки и достали вилки 🍴</p>
+        <p>Последний шанс: станцуй на шесте так, чтобы публика забыла про ужин. Наберёшь нужные очки — вернёшься в бой с 50% здоровья.</p>
+        <button class="g-btn g-dance">💃 Станцевать на шесте</button>
+        <button class="g-btn ghost g-giveup">Сдаться (выйти)</button>
       </div>
     </div>
     <div class="g-modal g-result" hidden>
@@ -227,7 +74,7 @@ export function startGame(root, opts) {
         <div class="g-emoji">🎁</div>
         <h2>Ты Тайный Санта для…</h2>
         <div class="g-name"></div>
-        <p class="g-small">Тссс! Никому не говори 🤫</p>
+        <p class="g-small">Это знаешь только ты. Никому не говори 🤫</p>
         <button class="g-btn g-done">Готово</button>
       </div>
     </div>`;
@@ -252,7 +99,7 @@ export function startGame(root, opts) {
   Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 50 });
   scene.add(sun);
 
-  // земля, сугробы, ёлки, подарки
+  // ---------- арена ----------
   const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 48), M(0xeef4ff));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -268,6 +115,7 @@ export function startGame(root, opts) {
     b.scale.set(rand(1.1, 1.6), rand(0.3, 0.5), rand(1.1, 1.6));
     b.receiveShadow = true;
   }
+  const treeLights = [];
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * TAU + 0.2;
     const t = makeTree(rand(0.9, 1.5), i % 2 === 0);
@@ -276,15 +124,18 @@ export function startGame(root, opts) {
   }
   const bigTree = makeTree(1.6);
   scene.add(bigTree);
-  // ёлка в центре полупрозрачная, когда загораживает оленя
   const treeMats = [];
   bigTree.traverse((o) => {
-    if (o.isMesh) { o.material = o.material.clone(); o.material.transparent = true; treeMats.push(o.material); }
+    if (o.isMesh) {
+      o.material = o.material.clone();
+      o.material.transparent = true;
+      treeMats.push(o.material);
+      if (o.material.emissiveIntensity === 0.9) treeLights.push(o.material);
+    }
   });
   let treeAlpha = 1;
   const obstacles = [{ x: 0, z: 0, r: 1.9 }];
-  const giftCols = [[0xd62839, 0xffd166], [0x2a9d8f, 0xffffff], [0x4361ee, 0xff4d6d], [0x9b5de5, 0xffd166]];
-  giftCols.forEach(([c, r], i) => {
+  [[0xd62839, 0xffd166], [0x2a9d8f, 0xffffff], [0x4361ee, 0xff4d6d], [0x9b5de5, 0xffd166]].forEach(([c, r], i) => {
     const gft = makeGift(c, r);
     const a = i * 1.7 + 0.4;
     gft.position.set(Math.cos(a) * 2.4, 0, Math.sin(a) * 2.4);
@@ -314,14 +165,14 @@ export function startGame(root, opts) {
   const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ size: 0.22, map: new THREE.CanvasTexture(flake), transparent: true, depthWrite: false }));
   scene.add(snow);
 
-  // игрок
+  // ---------- игрок ----------
   const deer = makeReindeer();
   deer.root.position.set(0, 0, 7);
   deer.root.rotation.y = Math.PI;
   scene.add(deer.root);
-  const player = { vx: 0, vz: 0, kx: 0, kz: 0, yaw: Math.PI, stun: 0, swing: 0, cd: 0, hitDone: true, run: 0 };
+  const player = { vx: 0, vz: 0, kx: 0, kz: 0, yaw: Math.PI, stun: 0, swing: 0, cd: 0, hitDone: true, run: 0, hp: DEER_HP, inv: 0, hurt: 0 };
 
-  // пингвины
+  // ---------- пингвины ----------
   const labels = $('.g-labels');
   const peng = [0, 1, 2].map((i) => {
     const m = makePenguin(i);
@@ -334,9 +185,9 @@ export function startGame(root, opts) {
     const tag = document.createElement('div');
     tag.className = 'g-tag';
     tag.style.setProperty('--c', '#' + m.color.toString(16).padStart(6, '0'));
-    tag.textContent = names[i];
+    tag.textContent = '???';
     labels.append(hp, tag);
-    return { ...m, i, hp: 5, max: 5, hurt: 0, kx: 0, kz: 0, yaw: rand(0, TAU), target: null, retarget: 0, throwT: rand(1.5, 3), throwAnim: 0, dead: false, fall: 0, hpEl: hp, tagEl: tag, speed: 0, phase: rand(0, TAU) };
+    return { ...m, i, hp: PENG_HP, max: PENG_HP, hurt: 0, kx: 0, kz: 0, yaw: rand(0, TAU), target: null, retarget: 0, throwT: rand(1.2, 2.5), throwAnim: 0, volley: 1, dead: false, fall: 0, hpEl: hp, tagEl: tag, speed: 0, phase: rand(0, TAU), rage: false, dodgeT: 0 };
   });
 
   const fishes = [];
@@ -352,7 +203,8 @@ export function startGame(root, opts) {
     }
   }
 
-  const state = { started: false, over: false, fishHits: 0, shake: 0, time: 0, deer, peng, player };
+  // mode: intro | play | dead | dance | over
+  const state = { mode: 'intro', fishHits: 0, shake: 0, time: 0, deer, peng, player, deaths: 0, danceTries: 0 };
   window.__game = state; // для автотестов
 
   // ---------- управление ----------
@@ -361,9 +213,9 @@ export function startGame(root, opts) {
   let joyId = null, jx0 = 0, jy0 = 0;
   const JR = 50;
   function joyDown(e) {
-    if (joyId !== null || e.target.closest('.g-attack, .g-pill, .g-modal')) return;
+    if (joyId !== null || state.mode !== 'play' || e.target.closest('.g-attack, .g-pill, .g-modal')) return;
     if (e.clientX > window.innerWidth * 0.62 && e.clientY > window.innerHeight * 0.55) return;
-    Sfx.init();
+    music.init();
     joyId = e.pointerId;
     jx0 = e.clientX; jy0 = e.clientY;
     base.style.left = jx0 + 'px';
@@ -393,28 +245,80 @@ export function startGame(root, opts) {
   window.addEventListener('pointerup', joyUp);
   window.addEventListener('pointercancel', joyUp);
   const atk = $('.g-attack');
-  atk.addEventListener('pointerdown', (e) => { e.preventDefault(); Sfx.init(); attack(); atk.classList.add('down'); });
+  atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attack(); atk.classList.add('down'); });
   atk.addEventListener('pointerup', () => atk.classList.remove('down'));
   atk.addEventListener('pointerleave', () => atk.classList.remove('down'));
   const onKey = (e) => {
+    if (state.mode === 'dance') return;
     const down = e.type === 'keydown';
     input.keys[e.code] = down;
-    if (down && (e.code === 'Space' || e.code === 'KeyJ')) { e.preventDefault(); Sfx.init(); attack(); }
+    if (down && (e.code === 'Space' || e.code === 'KeyJ')) { e.preventDefault(); attack(); }
   };
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', onKey);
 
-  $('.g-go').onclick = () => { Sfx.init(); $('.g-intro').hidden = true; state.started = true; setTimeout(() => $('.g-hint').classList.add('off'), 3500); };
+  const muteBtn = $('.g-mute');
+  const syncMute = () => (muteBtn.textContent = music.enabled ? '🔊' : '🔇');
+  syncMute();
+  muteBtn.onclick = () => { music.setEnabled(!music.enabled); syncMute(); };
+
+  $('.g-go').onclick = () => {
+    music.init();
+    $('.g-intro').hidden = true;
+    state.mode = 'play';
+    music.play('battle', { rate: 1 });
+    setTimeout(() => $('.g-hint').classList.add('off'), 3500);
+  };
   $('.g-exit').onclick = () => { destroy(); opts.onExit && opts.onExit(false); };
   $('.g-done').onclick = () => { destroy(); opts.onExit && opts.onExit(true); };
+  $('.g-giveup').onclick = () => { destroy(); opts.onExit && opts.onExit(false); };
+  $('.g-dance').onclick = () => startDance();
+
+  async function startDance() {
+    $('.g-dead').hidden = true;
+    state.mode = 'dance';
+    root.classList.add('dancing');
+    state.danceTries++;
+    const res = await runDance({ root, renderer, music, attempt: state.danceTries });
+    if (destroyed) return;
+    root.classList.remove('dancing');
+    resize();
+    if (res === 'pass') revive();
+    else if (res === 'retry') startDance();
+    else { destroy(); opts.onExit && opts.onExit(false); }
+  }
+
+  function revive() {
+    player.hp = DEER_HP * 0.5;
+    player.inv = 3;
+    player.stun = 0;
+    deer.g.rotation.x = 0;
+    deer.g.position.y = 0;
+    updateDeerHp();
+    for (const f of fishes) scene.remove(f.m);
+    fishes.length = 0;
+    // пингвины отходят, чтобы дать вдохнуть
+    for (const p of peng) { p.throwT = rand(2, 3.5); p.throwAnim = 0; }
+    state.mode = 'play';
+    music.play('battle', { rate: 1.05 });
+  }
+
+  function updateDeerHp() {
+    const pct = clamp(player.hp / DEER_HP, 0, 1);
+    const bar = $('.g-bar i');
+    bar.style.width = pct * 100 + '%';
+    bar.style.background = pct > 0.5 ? '#06d6a0' : pct > 0.25 ? '#ffd166' : '#ff4d6d';
+    root.classList.toggle('low', pct > 0 && pct <= 0.3);
+    music.setRate(pct <= 0.3 ? 1.18 : pct <= 0.6 ? 1.08 : 1);
+  }
 
   function attack() {
-    if (!state.started || state.over || player.stun > 0 || player.cd > 0) return;
+    music.init();
+    if (state.mode !== 'play' || player.stun > 0 || player.cd > 0) return;
     player.swing = 0.34;
     player.cd = 0.42;
     player.hitDone = false;
-    Sfx.swing();
-    // автонаводка на ближайшего пингвина
+    sfx.swing();
     let best = null, bd = 3.6;
     for (const p of peng) {
       if (p.dead) continue;
@@ -424,7 +328,26 @@ export function startGame(root, opts) {
     if (best) {
       const dx = best.root.position.x - deer.root.position.x, dz = best.root.position.z - deer.root.position.z;
       player.yaw = Math.atan2(dx, dz);
+      // пингвин может увернуться
+      const chance = best.rage ? 0.35 : 0.2;
+      if (best.dodgeT <= 0 && Math.random() < chance) {
+        const side = Math.random() < 0.5 ? -1 : 1, l = Math.hypot(dx, dz) || 1;
+        best.kx = (-dz / l) * side * 11 + (dx / l) * 4;
+        best.kz = (dx / l) * side * 11 + (dz / l) * 4;
+        best.dodgeT = 1.4;
+        floatText(best, 'Увернулся!');
+        sfx.dodge();
+      }
     }
+  }
+
+  function floatText(p, text) {
+    const el = document.createElement('div');
+    el.className = 'g-float';
+    el.textContent = text;
+    labels.appendChild(el);
+    el._p = p;
+    setTimeout(() => el.remove(), 900);
   }
 
   function strike() {
@@ -434,18 +357,25 @@ export function startGame(root, opts) {
     for (const p of peng) {
       if (p.dead) continue;
       const dx = p.root.position.x - px, dz = p.root.position.z - pz;
-      if (Math.hypot(dx, dz) < 1.6) {
+      if (Math.hypot(dx, dz) < 1.5) {
         hitAny = true;
         p.hp--;
         p.hurt = 0.18;
         p.kx = fx * 9; p.kz = fz * 9;
-        p.throwT = Math.max(p.throwT, 0.8);
+        p.throwT = Math.max(p.throwT, 0.6);
         puff(p.root.position.x, 1.4, p.root.position.z, 0xffd166, 12, 4);
         p.hpEl.firstChild.style.width = (p.hp / p.max) * 100 + '%';
-        Sfx.bonk();
-        Sfx.squeak();
+        sfx.bonk();
+        sfx.squeak();
         buzz(30);
         state.shake = 0.25;
+        if (!p.rage && p.hp <= p.max / 2 && p.hp > 0) {
+          p.rage = true;
+          p.hpEl.classList.add('rage');
+          floatText(p, 'ЗВЕРЕЕТ! 😡');
+          for (const e of p.eyes) e.material.emissive.setHex(0xff0000);
+          sfx.rage();
+        }
         if (p.hp <= 0) kill(p);
       }
     }
@@ -454,16 +384,18 @@ export function startGame(root, opts) {
 
   async function kill(p) {
     p.dead = true;
-    state.over = true;
+    state.mode = 'over';
     p.tagEl.classList.add('loading');
     p.tagEl.textContent = '…';
     for (const f of fishes) scene.remove(f.m);
     fishes.length = 0;
+    music.stop();
     puff(p.root.position.x, 1, p.root.position.z, 0xff4d6d, 30, 6);
     let name = null;
     for (let i = 0; i < 3 && !name; i++) {
       try { name = await opts.onKill(); } catch (e) { await new Promise((r) => setTimeout(r, 800)); }
     }
+    if (destroyed) return;
     if (!name) {
       p.tagEl.textContent = 'нет связи';
       $('.g-name').textContent = 'Ошибка сети 😢';
@@ -473,7 +405,8 @@ export function startGame(root, opts) {
     p.tagEl.classList.remove('loading');
     p.tagEl.classList.add('revealed');
     p.tagEl.textContent = name;
-    Sfx.win();
+    sfx.win();
+    setTimeout(() => !destroyed && music.play('jingle'), 1200);
     buzz([40, 60, 40, 60, 80]);
     confetti();
     setTimeout(() => {
@@ -481,6 +414,20 @@ export function startGame(root, opts) {
       $('.g-name').textContent = name;
       $('.g-result').hidden = false;
     }, 2200);
+  }
+
+  function deerDies() {
+    state.mode = 'dead';
+    state.deaths++;
+    player.hp = 0;
+    updateDeerHp();
+    root.classList.remove('low');
+    music.stop();
+    sfx.die();
+    buzz([100, 80, 200]);
+    for (const f of fishes) scene.remove(f.m);
+    fishes.length = 0;
+    setTimeout(() => { if (!destroyed && state.mode === 'dead') $('.g-dead').hidden = false; }, 1400);
   }
 
   function confetti() {
@@ -497,34 +444,45 @@ export function startGame(root, opts) {
     }
   }
 
-  function throwFish(p) {
+  function throwFish(p, spread = 0, big = false) {
     const s = p.root.position, t = deer.root.position;
-    const T = 1.05, G = 14;
+    const T = big ? 1.15 : 0.9, G = 14;
     const sx = s.x, sy = 1.4, sz = s.z;
-    // небольшое упреждение, но не идеальное
-    const tx = t.x + player.vx * T * 0.6 + rand(-0.6, 0.6), tz = t.z + player.vz * T * 0.6 + rand(-0.6, 0.6), ty = 1.0;
+    const lead = p.rage ? 0.95 : 0.75;
+    let tx = t.x + player.vx * T * lead + rand(-0.5, 0.5), tz = t.z + player.vz * T * lead + rand(-0.5, 0.5);
+    if (spread) {
+      const dx = tx - sx, dz = tz - sz, l = Math.hypot(dx, dz) || 1;
+      tx += (-dz / l) * spread;
+      tz += (dx / l) * spread;
+    }
     const f = makeFish();
+    if (big) f.scale.setScalar(1.8);
     f.position.set(sx, sy, sz);
     scene.add(f);
-    fishes.push({ m: f, vx: (tx - sx) / T, vy: (ty - sy + 0.5 * G * T * T) / T, vz: (tz - sz) / T, g: G, life: 3 });
-    Sfx.throw();
+    fishes.push({ m: f, vx: (tx - sx) / T, vy: (1.0 - sy + 0.5 * G * T * T) / T, vz: (tz - sz) / T, g: G, life: 3, dmg: big ? BIG_FISH_DMG : FISH_DMG, big });
+    sfx.throw();
   }
 
   function slapPlayer(f) {
     state.fishHits++;
-    $('.g-score b').textContent = state.fishHits;
     const l = Math.hypot(f.vx, f.vz) || 1;
-    player.kx = (f.vx / l) * 7;
-    player.kz = (f.vz / l) * 7;
-    player.stun = 0.55;
-    state.shake = 0.35;
-    Sfx.slap();
+    player.kx = (f.vx / l) * (f.big ? 10 : 7);
+    player.kz = (f.vz / l) * (f.big ? 10 : 7);
+    player.stun = f.big ? 0.8 : 0.5;
+    player.hp -= f.dmg;
+    player.inv = 0.35;
+    player.hurt = 0.2;
+    state.shake = f.big ? 0.5 : 0.35;
+    sfx.slap();
     buzz(60);
+    updateDeerHp();
     const sl = $('.g-slap'), fl = $('.g-flash');
+    sl.textContent = f.big ? `🐟 БАЦ! -${f.dmg}` : `🐟 Шлёп! -${f.dmg}`;
     sl.classList.remove('on'); fl.classList.remove('on');
     void sl.offsetWidth;
     sl.classList.add('on'); fl.classList.add('on');
     puff(deer.root.position.x, 1.5, deer.root.position.z, 0x7fb8e0, 10, 3);
+    if (player.hp <= 0) deerDies();
   }
 
   function pushOut(pos, r) {
@@ -538,24 +496,26 @@ export function startGame(root, opts) {
 
   // ---------- цикл ----------
   const tmp = new THREE.Vector3();
-  let raf = 0, last = performance.now(), destroyed = false;
+  let raf = 0, last = performance.now(), destroyed = false, heartT = 0;
   const camPos = new THREE.Vector3(0, 11, 16);
 
   function resize() {
     const w = root.clientWidth, h = root.clientHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    // в портретном режиме чуть дальше, чтобы видеть больше арены
     camera.fov = w < h ? 62 : 50;
+    camera.clearViewOffset();
     camera.updateProjectionMatrix();
   }
-  window.addEventListener('resize', resize);
+  const onResize = () => state.mode !== 'dance' && resize();
+  window.addEventListener('resize', onResize);
   resize();
 
   function update(dt) {
     state.time += dt;
     const t = state.time;
     const pos = deer.root.position;
+    const playing = state.mode === 'play';
 
     // игрок
     let ix = input.x, iz = input.z;
@@ -566,7 +526,7 @@ export function startGame(root, opts) {
     if (k.KeyS || k.ArrowDown) iz += 1;
     const il = Math.hypot(ix, iz);
     if (il > 1) { ix /= il; iz /= il; }
-    const canMove = state.started && player.stun <= 0;
+    const canMove = playing && player.stun <= 0;
     const SPEED = 6.2;
     player.vx = canMove ? ix * SPEED : 0;
     player.vz = canMove ? iz * SPEED : 0;
@@ -574,7 +534,6 @@ export function startGame(root, opts) {
     pos.z += (player.vz + player.kz) * dt;
     const kd = Math.exp(-7 * dt);
     player.kx *= kd; player.kz *= kd;
-    // столкновения с пингвинами
     for (const p of peng) {
       const dx = pos.x - p.root.position.x, dz = pos.z - p.root.position.z, d = Math.hypot(dx, dz);
       if (d < 1.1 && d > 0.001) { pos.x += (dx / d) * (1.1 - d); pos.z += (dz / d) * (1.1 - d); }
@@ -584,16 +543,28 @@ export function startGame(root, opts) {
     if (moving && player.swing <= 0) player.yaw = Math.atan2(player.vx, player.vz);
     deer.root.rotation.y = lerpAngle(deer.root.rotation.y, player.yaw, Math.min(1, dt * 14));
     player.run += dt * (moving ? 14 : 0);
-    deer.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(player.run + (i % 2 ? Math.PI : 0) + (i > 1 ? 0.6 : 0)) * 0.7 : l.rotation.x * 0.8; });
-    deer.g.position.y = moving ? Math.abs(Math.sin(player.run)) * 0.12 : 0;
-    deer.g.rotation.z = player.stun > 0 ? Math.sin(t * 40) * 0.15 : 0;
+    if (state.mode === 'dead') {
+      // падает на бок
+      deer.g.rotation.z += (1.5 - deer.g.rotation.z) * Math.min(1, dt * 6);
+      deer.g.position.y = 0;
+    } else {
+      deer.legs.forEach((l, i) => { l.rotation.x = moving ? Math.sin(player.run + (i % 2 ? Math.PI : 0) + (i > 1 ? 0.6 : 0)) * 0.7 : l.rotation.x * 0.8; });
+      deer.g.position.y = moving ? Math.abs(Math.sin(player.run)) * 0.12 : 0;
+      deer.g.rotation.z = player.stun > 0 ? Math.sin(t * 40) * 0.15 : 0;
+    }
     deer.nose.material.emissiveIntensity = 0.9 + Math.sin(t * 6) * 0.4;
+    player.inv -= dt;
+    player.hurt -= dt;
+    const blink = player.inv > 0 && player.hurt <= 0 && Math.floor(t * 12) % 2 === 0;
+    deer.g.visible = !blink || state.mode !== 'play';
+    for (const m of deer.mats) m.emissive.setHex(player.hurt > 0 ? 0xff2222 : 0x000000);
+
     // бита: покой → замах → удар
     player.cd -= dt;
     const bat = deer.bat;
     if (player.swing > 0) {
       player.swing -= dt;
-      const s = 1 - player.swing / 0.34; // 0..1
+      const s = 1 - player.swing / 0.34;
       if (s < 0.3) {
         const q = s / 0.3;
         bat.rotation.set(-1.1 + q * 0.9, 0.3 + q * 1.3, 0);
@@ -609,32 +580,44 @@ export function startGame(root, opts) {
     }
     player.stun -= dt;
 
+    // сердцебиение при низком здоровье
+    if (playing && player.hp <= DEER_HP * 0.3) {
+      heartT -= dt;
+      if (heartT <= 0) { sfx.heart(); heartT = 0.75; }
+    }
+
     // пингвины
     for (const p of peng) {
       const pp = p.root.position;
       if (p.dead) {
         p.fall = Math.min(1, p.fall + dt * 3);
-        p.g.rotation.x = -p.fall * Math.PI / 2;
+        p.g.rotation.x = (-p.fall * Math.PI) / 2;
         p.g.position.y = p.fall * 0.5;
         p.g.position.z = -p.fall * 0.3;
         continue;
       }
-      if (state.over) {
-        // радуются, что выжили
+      if (state.mode === 'over') {
         p.g.position.y = Math.abs(Math.sin(t * 6 + p.phase)) * 0.5;
         p.flippers.forEach((f, i) => (f.rotation.z = (i ? -1 : 1) * (0.5 + Math.sin(t * 12) * 0.4)));
         continue;
       }
+      if (state.mode === 'dead') {
+        // окружают павшего оленя и потирают ласты
+        const dx = pos.x - pp.x, dz = pos.z - pp.z, d = Math.hypot(dx, dz) || 1;
+        if (d > 2.2) { pp.x += (dx / d) * 2 * dt; pp.z += (dz / d) * 2 * dt; }
+        p.root.rotation.y = lerpAngle(p.root.rotation.y, Math.atan2(dx, dz), dt * 6);
+        p.flippers.forEach((f, i) => (f.rotation.z = (i ? -1 : 1) * (0.6 + Math.sin(t * 16 + i) * 0.3)));
+        p.g.position.y = Math.abs(Math.sin(t * 5 + p.phase)) * 0.15;
+        continue;
+      }
       const dx = pp.x - pos.x, dz = pp.z - pos.z, d = Math.hypot(dx, dz);
       let mx = 0, mz = 0, sp = 0;
-      if (state.started) {
-        const low = p.hp <= 2;
+      if (playing) {
         if (d < 5) {
-          // убегаем от оленя, прижимаясь к центру, если упёрлись в край
           mx = dx / d; mz = dz / d;
           const rr = Math.hypot(pp.x, pp.z);
-          if (rr > R - 3) { mx += (-pp.z / rr) * (p.i % 2 ? 1 : -1) * 1.5 - pp.x / rr * 0.6; mz += (pp.x / rr) * (p.i % 2 ? 1 : -1) * 1.5 - pp.z / rr * 0.6; }
-          sp = low ? 4.6 : 3.6;
+          if (rr > R - 3) { mx += (-pp.z / rr) * (p.i % 2 ? 1 : -1) * 1.5 - (pp.x / rr) * 0.6; mz += (pp.x / rr) * (p.i % 2 ? 1 : -1) * 1.5 - (pp.z / rr) * 0.6; }
+          sp = p.rage ? 5.0 : 3.8;
         } else {
           p.retarget -= dt;
           if (!p.target || p.retarget <= 0 || Math.hypot(p.target.x - pp.x, p.target.z - pp.z) < 0.6) {
@@ -643,24 +626,29 @@ export function startGame(root, opts) {
             p.retarget = rand(2.5, 5);
           }
           mx = p.target.x - pp.x; mz = p.target.z - pp.z;
-          sp = 2.2;
+          sp = p.rage ? 3 : 2.2;
         }
         const ml = Math.hypot(mx, mz) || 1;
         mx /= ml; mz /= ml;
+        p.dodgeT -= dt;
         // бросок рыбы
         p.throwT -= dt;
-        if (p.throwT <= 0 && d < 13 && d > 2.2 && player.stun <= 0) {
+        if (p.throwT <= 0 && d < 14 && d > 2.2 && player.inv <= 0) {
           p.throwAnim = 0.45;
-          p.throwT = rand(2.3, 4.2);
+          p.volley = p.rage ? 3 : Math.random() < 0.15 ? 2 : 1;
+          p.throwT = p.rage ? rand(1.4, 2.4) : rand(1.8, 3.2);
         }
         if (p.throwAnim > 0) {
           const before = p.throwAnim;
           p.throwAnim -= dt;
           sp *= 0.2;
           p.yaw = Math.atan2(-dx, -dz);
-          if (before > 0.15 && p.throwAnim <= 0.15) throwFish(p);
-          const fl = p.flippers[1];
-          fl.rotation.x = p.throwAnim > 0.15 ? -2.5 : -2.5 + (0.15 - p.throwAnim) * 16;
+          if (before > 0.15 && p.throwAnim <= 0.15) {
+            if (p.volley >= 3) [-1.6, 0, 1.6].forEach((s) => throwFish(p, s));
+            else if (p.volley === 2) [-0.8, 0.8].forEach((s) => throwFish(p, s));
+            else throwFish(p, 0, Math.random() < 0.2);
+          }
+          p.flippers[1].rotation.x = p.throwAnim > 0.15 ? -2.5 : -2.5 + (0.15 - p.throwAnim) * 16;
         } else {
           p.flippers[1].rotation.x *= 0.85;
         }
@@ -683,8 +671,7 @@ export function startGame(root, opts) {
       p.g.position.y = Math.abs(Math.sin(p.phase)) * 0.06;
       p.flippers[0].rotation.z = 0.2 + Math.sin(p.phase) * 0.25;
       p.hurt -= dt;
-      const flash = p.hurt > 0;
-      for (const m of p.mats) m.emissive.setHex(flash ? 0xff2222 : 0x000000);
+      for (const m of p.mats) if (!p.eyes.some((e) => e.material === m)) m.emissive.setHex(p.hurt > 0 ? 0xff2222 : p.rage && Math.sin(t * 10) > 0.6 ? 0x440000 : 0x000000);
     }
 
     // рыбы
@@ -698,10 +685,11 @@ export function startGame(root, opts) {
       f.m.rotation.x += dt * 14;
       f.life -= dt;
       tmp.set(pos.x, 1.1, pos.z);
-      if (f.m.position.distanceTo(tmp) < 0.95 && player.stun <= 0) {
-        slapPlayer(f);
+      if (playing && f.m.position.distanceTo(tmp) < (f.big ? 1.2 : 0.95) && player.inv <= 0) {
         scene.remove(f.m);
         fishes.splice(i, 1);
+        slapPlayer(f);
+        if (state.mode !== 'play') break;
       } else if (f.m.position.y < 0.1 || f.life <= 0) {
         puff(f.m.position.x, 0.1, f.m.position.z, 0xffffff, 6, 2);
         scene.remove(f.m);
@@ -709,7 +697,6 @@ export function startGame(root, opts) {
       }
     }
 
-    // частицы
     for (let i = puffs.length - 1; i >= 0; i--) {
       const q = puffs[i];
       q.vy -= 12 * dt;
@@ -719,7 +706,6 @@ export function startGame(root, opts) {
       if (q.life <= 0 || q.m.position.y < 0) { scene.remove(q.m); puffs.splice(i, 1); }
     }
 
-    // снег вокруг камеры
     const arr = snowGeo.attributes.position.array;
     for (let i = 0; i < SN; i++) {
       arr[i * 3 + 1] -= dt * (1.2 + (i % 5) * 0.25);
@@ -728,14 +714,16 @@ export function startGame(root, opts) {
     }
     snowGeo.attributes.position.needsUpdate = true;
     snow.position.set(pos.x, 0, pos.z);
+    treeLights.forEach((m, i) => (m.emissiveIntensity = 0.5 + 0.5 * Math.sin(t * 4 + i)));
 
     const hidden = pos.z < 1.5 && pos.z > -7 && Math.abs(pos.x) < 3.2;
     treeAlpha += ((hidden ? 0.3 : 1) - treeAlpha) * Math.min(1, dt * 8);
     for (const m of treeMats) { m.opacity = treeAlpha; m.depthWrite = treeAlpha > 0.95; }
 
-    // камера
-    const want = tmp.set(pos.x, pos.y + 12, pos.z + 11);
-    camPos.lerp(want, Math.min(1, dt * 5));
+    // камера (при смерти наезжает ближе)
+    const dead = state.mode === 'dead';
+    const want = tmp.set(pos.x, pos.y + (dead ? 6 : 12), pos.z + (dead ? 6 : 11));
+    camPos.lerp(want, Math.min(1, dt * (dead ? 2 : 5)));
     camera.position.copy(camPos);
     state.shake = Math.max(0, state.shake - dt);
     if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.6));
@@ -750,17 +738,22 @@ export function startGame(root, opts) {
     for (const p of peng) {
       const pp = p.root.position;
       tmp.set(pp.x, 2.55 + p.g.position.y, pp.z).project(camera);
-      let hx = (tmp.x * 0.5 + 0.5) * w, hy = (-tmp.y * 0.5 + 0.5) * h;
+      const hx = (tmp.x * 0.5 + 0.5) * w, hy = (-tmp.y * 0.5 + 0.5) * h;
+      p._hx = hx; p._hy = hy;
       tmp.set(pp.x, 0, pp.z).project(camera);
       let nx = (tmp.x * 0.5 + 0.5) * w, ny = (-tmp.y * 0.5 + 0.5) * h + 16;
       const off = nx < 0 || nx > w || ny < 60 || ny > h;
       p.hpEl.style.display = off || p.dead ? 'none' : '';
       p.hpEl.style.transform = `translate(${hx}px, ${hy}px) translate(-50%, -50%)`;
-      // за краем экрана имя прилипает к границе со стрелкой
       nx = clamp(nx, 50, w - 50);
       ny = clamp(ny, 70, h - 30);
       p.tagEl.classList.toggle('off', off);
       p.tagEl.style.transform = `translate(${nx}px, ${ny}px) translate(-50%, -50%)`;
+    }
+    for (const el of labels.querySelectorAll('.g-float')) {
+      const p = el._p;
+      el.style.left = p._hx + 'px';
+      el.style.top = p._hy - 18 + 'px';
     }
   }
 
@@ -768,9 +761,11 @@ export function startGame(root, opts) {
     if (destroyed) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    update(dt);
-    renderer.render(scene, camera);
-    placeLabels();
+    if (state.mode !== 'dance') {
+      update(dt);
+      renderer.render(scene, camera);
+      placeLabels();
+    }
     raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
@@ -779,15 +774,19 @@ export function startGame(root, opts) {
     if (destroyed) return;
     destroyed = true;
     cancelAnimationFrame(raf);
-    window.removeEventListener('resize', resize);
+    music.stop();
+    window.removeEventListener('resize', onResize);
     window.removeEventListener('pointermove', joyMove);
     window.removeEventListener('pointerup', joyUp);
     window.removeEventListener('pointercancel', joyUp);
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('keyup', onKey);
+    const d = root.querySelector('.d-wrap');
+    if (d) d.remove();
     scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     renderer.dispose();
     root.innerHTML = '';
+    root.classList.remove('low', 'dancing');
     delete window.__game;
   }
 
