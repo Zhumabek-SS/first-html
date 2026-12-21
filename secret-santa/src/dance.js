@@ -10,10 +10,12 @@ const LANES = [
   { key: '↑', color: '#06d6a0', codes: ['ArrowUp', 'KeyJ'] },
   { key: '→', color: '#ffd166', codes: ['ArrowRight', 'KeyK'] },
 ];
-const TRAVEL = 1.35; // сек. от появления стрелки до кольца
-const WIN_PERFECT = 0.075, WIN_GOOD = 0.15, WIN_MISS = 0.19;
+const TRAVEL = 1.6; // сек. от появления стрелки до кольца
+// окна пошире: на телефонах касание приходит с задержкой
+const WIN_PERFECT = 0.1, WIN_GOOD = 0.2, WIN_MISS = 0.27;
+const MIN_GAP = 0.44; // не чаще одной стрелки на долю
 const SONG_LEN = 34; // берём первые ~34 с песни
-export const PASS = 0.5; // средняя сложность: нужно 50%
+export const PASS = 0.45; // средняя сложность
 const GREAT = 0.6; // от 60% — особая похвала
 
 // всё короткое: одна фраза за раз
@@ -43,7 +45,9 @@ async function loadSong(music) {
   ]);
   if (buf && chart) {
     const dur = Math.min(SONG_LEN, buf.duration - 0.5);
-    cache = { buf, duration: dur, notes: chart.notes.filter((n) => n.t < dur - 0.6), bpm: chart.bpm };
+    const thin = [];
+    for (const n of chart.notes) if (n.t < dur - 0.6 && n.t > 0.8 && (!thin.length || n.t - thin[thin.length - 1].t >= MIN_GAP)) thin.push(n);
+    cache = { buf, duration: dur, notes: thin, bpm: chart.bpm };
   } else {
     // запасной вариант: свой синт-трек, стрелки по нотам мелодии
     const c = music.danceChart(2);
@@ -76,8 +80,12 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const $ = (s) => wrap.querySelector(s);
     const field = $('.d-field');
     const recs = [...wrap.querySelectorAll('.d-rec')];
+    const countEl = $('.d-count');
 
     // ---------- сцена ----------
+    // производительность: в танце рендерим в 1x — иначе на Android лагает
+    const prevPR = renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x14081f);
     scene.fog = new THREE.Fog(0x14081f, 9, 22);
@@ -86,9 +94,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const top = new THREE.PointLight(0xffffff, 30, 12);
     top.position.set(0, 5.5, 3);
     scene.add(top);
-    const front = new THREE.PointLight(0xffb3d9, 14, 9);
-    front.position.set(0.5, 2, 3.5);
-    scene.add(front);
     const spots = [0xff4d9d, 0x4cc9f0].map((c, i) => {
       const s = new THREE.SpotLight(c, 80, 20, 0.45, 0.5);
       s.position.set(i ? 4 : -4, 7, 3);
@@ -111,13 +116,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       bulbs.push(mesh(new THREE.SphereGeometry(0.07, 6, 6), new THREE.MeshBasicMaterial({ color: c }), Math.cos(a) * 1.92, 0.35, Math.sin(a) * 1.92, scene));
     }
     // световое шоу: ещё прожекторы и лазеры, разгораются с комбо
-    [0xffd166, 0x06d6a0].forEach((c, i) => {
-      const s = new THREE.SpotLight(c, 0, 20, 0.35, 0.5);
-      s.position.set(i ? 2.5 : -2.5, 7, -3);
-      s.target.position.set(0, 1, 0);
-      scene.add(s, s.target);
-      spots.push(s);
-    });
     const lasers = new THREE.Group();
     lasers.position.set(0, 5.6, 0);
     scene.add(lasers);
@@ -251,9 +249,11 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       if (lane === 2) move = { pose: 'invert', t: 0, dur: 0.75 };
     }
 
-    function hit(lane) {
+    function hit(lane, ts) {
       if (finished || destroyed) return;
-      const now = songTime();
+      // учитываем, на сколько опоздал обработчик касания (лаги телефона)
+      const late = ts ? Math.min(0.25, Math.max(0, (performance.now() - ts) / 1000)) : 0;
+      const now = songTime() - late;
       const btn = wrap.querySelectorAll('.d-btn')[lane];
       btn.classList.add('down');
       setTimeout(() => btn.classList.remove('down'), 90);
@@ -318,12 +318,12 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
 
     // ---------- ввод ----------
     wrap.querySelectorAll('.d-btn').forEach((b) => {
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); hit(Number(b.dataset.i)); });
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); hit(Number(b.dataset.i), e.timeStamp); });
     });
     const onKey = (e) => {
       if (e.repeat) return;
       const i = LANES.findIndex((l) => l.codes.includes(e.code));
-      if (i >= 0) { e.preventDefault(); hit(i); }
+      if (i >= 0) { e.preventDefault(); hit(i, e.timeStamp); }
     };
     window.addEventListener('keydown', onKey);
 
@@ -339,7 +339,7 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       const now = songTime();
 
       // отсчёт
-      const cnt = $('.d-count');
+      const cnt = countEl;
       if (now < 0) {
         const n = Math.ceil(-now);
         cnt.textContent = n <= 3 ? String(n) : '';
@@ -354,16 +354,23 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
         if (n.done) continue;
         const until = n.t - now;
         if (until > TRAVEL) break;
-        if (!n.el) {
+        if (!n.el && until > -WIN_MISS) {
+          // анимацию ведёт сам браузер (на отдельном потоке) — стрелки едут плавно даже при лагах
           n.el = document.createElement('div');
           n.el.className = 'd-note';
           n.el.style.setProperty('--c', LANES[n.lane].color);
           n.el.textContent = LANES[n.lane].key;
           field.appendChild(n.el);
+          const [sx, sy] = startPos(n.lane), [tx, ty] = recPos[n.lane];
+          const ox = tx + (tx - sx) * (WIN_MISS / TRAVEL), oy = ty + (ty - sy) * (WIN_MISS / TRAVEL);
+          const total = TRAVEL + WIN_MISS;
+          const a = n.el.animate([
+            { transform: `translate(${sx}px, ${sy}px)` },
+            { transform: `translate(${tx}px, ${ty}px)`, offset: TRAVEL / total },
+            { transform: `translate(${ox}px, ${oy}px)` },
+          ], { duration: total * 1000, easing: 'linear', fill: 'forwards' });
+          a.currentTime = Math.max(0, (TRAVEL - until) * 1000);
         }
-        const k = until / TRAVEL; // 1 — у края, 0 — в кольце
-        const [sx, sy] = startPos(n.lane), [tx, ty] = recPos[n.lane];
-        n.el.style.transform = `translate(${tx + (sx - tx) * k}px, ${ty + (sy - ty) * k}px)`;
         if (until < -WIN_MISS) {
           n.done = true;
           judged++;
@@ -442,10 +449,8 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       const sp = 1 + heat * 2;
       spots[0].target.position.set(Math.sin(time * 1.3 * sp) * 2, 0, Math.cos(time * 0.9 * sp) * 2);
       spots[1].target.position.set(Math.cos(time * 1.1 * sp) * 2, 0, Math.sin(time * 1.4 * sp) * 2);
-      spots[2].target.position.set(Math.sin(time * 2.1) * 1.5, 0, Math.cos(time * 1.7) * 1.5);
-      spots[3].target.position.set(Math.cos(time * 1.9) * 1.5, 0, Math.sin(time * 2.3) * 1.5);
-      spots[0].intensity = spots[1].intensity = 60 + heat * 90 + pulse * 40;
-      spots[2].intensity = spots[3].intensity = heat * 140 * (0.5 + pulse);
+      spots[0].intensity = spots[1].intensity = 60 + heat * 120 + pulse * 50 * (0.3 + heat);
+      spots[0].color.setHSL(heat > 0.3 ? (time * 0.2) % 1 : 0.92, 1, 0.6);
       lasers.rotation.y += dt * (0.4 + heat * 2.5);
       laserMats.forEach((m, i) => (m.opacity = Math.max(0, heat - 0.15) * (0.5 + 0.5 * Math.sin(time * 6 + i))));
       floor.material.color.setHSL(heat > 0.2 ? (beat * 0.125) % 1 : 0.78, 0.5 + 0.3 * heat, 0.13 + 0.12 * heat * pulse);
@@ -498,6 +503,7 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       destroyed = true;
       cancelAnimationFrame(raf);
       music.stop();
+      renderer.setPixelRatio(prevPR);
       window.removeEventListener('resize', resize);
       window.removeEventListener('keydown', onKey);
       scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });

@@ -143,6 +143,23 @@
     @keyframes akA { 0% { transform: translateX(-50%) scale(3) rotate(-8deg); opacity: 0; } 100% { transform: translateX(-50%) scale(1); opacity: 1; } }
     #game.cine .g-hud, #game.cine .g-attack, #game.cine .g-dash, #game.cine .g-hint, #game.cine .g-joy, #game.cine .g-labels .g-hp, #game.cine .g-labels .g-tag { visibility: hidden; }
     #game.dancing .g-dash { display: none; }
+    /* кино-сцена смерти */
+    #game.death .g-canvas { filter: saturate(.25) contrast(1.2) brightness(.85); transition: filter 1.2s; }
+    #game.death.holy .g-canvas { filter: saturate(1.1) brightness(1.08); }
+    .g-drama { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none; white-space: nowrap; font-weight: 900; color: #fff; opacity: 0; }
+    .g-drama.on.q { font-size: clamp(30px, 9vw, 52px); font-style: italic; letter-spacing: 2px; text-shadow: 0 0 20px #000, 0 3px 0 #000; animation: dramaQ 1.9s forwards; }
+    .g-drama.on.no { font-size: clamp(70px, 24vw, 140px); color: #ffd166; letter-spacing: 6px; text-shadow: 0 0 30px #ff9f1c, 0 6px 0 #6b3a00; animation: dramaNo .5s cubic-bezier(.2,1.8,.4,1) forwards; }
+    @keyframes dramaQ { 0% { opacity: 0; letter-spacing: 14px; } 40% { opacity: 1; letter-spacing: 2px; } 100% { opacity: 1; } }
+    @keyframes dramaNo { 0% { opacity: 0; transform: translate(-50%, -50%) scale(4); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+    .g-dead { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 16px 16px calc(16px + var(--safe-b)); background: linear-gradient(180deg, transparent, rgba(0,0,0,.85) 30%); animation: deadIn .5s; }
+    .g-santa-say { position: fixed; left: 50%; top: calc(11vh + 14px); transform: translateX(-50%); max-width: 92vw; background: #fff; color: #b0102a; font-weight: 900;
+      font-size: clamp(20px, 6vw, 30px); padding: 10px 16px; border-radius: 18px; white-space: nowrap; box-shadow: 0 0 24px #ffe680; animation: sayPop .6s cubic-bezier(.2,1.6,.4,1); }
+    .g-dead-q { text-align: center; font-size: 15px; color: #f4f6ff; max-width: 420px; }
+    .g-dead-btns { display: flex; gap: 10px; width: 100%; max-width: 420px; }
+    .g-dead-btns .g-dance { flex: 2; } .g-dead-btns .g-giveup { flex: 1; }
+    @keyframes deadIn { from { opacity: 0; transform: translateY(40px); } }
+    @keyframes sayPop { from { transform: translateX(-50%) scale(0); } }
     .g-attack.down { transform: translateY(4px) scale(.95); box-shadow: 0 2px 0 #7d0a1d; }
     .g-flash { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle, transparent 40%, rgba(127,184,224,.6)); opacity: 0; }
     .g-flash.on { animation: flash .5s; }

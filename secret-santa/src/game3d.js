@@ -1,6 +1,6 @@
 // 3D-игра «Олень против пингвинов». Собирается в game3d.bundle.js (npm run bundle).
 import * as THREE from 'three';
-import { M, mesh, makeReindeer, makePenguin, makeFish, makeTree, makeGift, makeAK, rand } from './models.js';
+import { M, mesh, makeReindeer, makePenguin, makeFish, makeTree, makeGift, makeAK, makeSanta, rand } from './models.js';
 import { runDance } from './dance.js';
 
 const R = 14; // радиус арены
@@ -61,15 +61,11 @@ export function startGame(root, opts) {
         <button class="g-btn g-go">Погнали! 🎄</button>
       </div>
     </div>
-    <div class="g-modal g-dead" hidden>
-      <div class="g-card">
-        <div class="g-emoji">💀🦌</div>
-        <h2>Рудольф пал</h2>
-        <p>Пингвины уже повязали салфетки и достали вилки 🍴</p>
-        <p>Последний шанс: станцуй на шесте так, чтобы публика забыла про ужин. Наберёшь нужные очки — вернёшься в бой с 50% здоровья.</p>
-        <button class="g-btn g-dance">💃 Станцевать на шесте</button>
-        <button class="g-btn ghost g-giveup">Сдаться (выйти)</button>
-      </div>
+    <div class="g-drama"></div>
+    <div class="g-dead" hidden>
+      <div class="g-santa-say">🎅 «Станцуй, детка, и сияй!» ✨</div>
+      <div class="g-dead-q">Станцуешь на шесте перед пингвинами? Нужно набрать очки, и Рудольф вернётся с 50% здоровья.</div>
+      <div class="g-dead-btns"><button class="g-btn g-dance">💃 Станцевать</button><button class="g-btn ghost g-giveup">Сдаться</button></div>
     </div>
     <div class="g-modal g-result" hidden>
       <div class="g-card">
@@ -295,6 +291,7 @@ export function startGame(root, opts) {
 
   async function startDance() {
     $('.g-dead').hidden = true;
+    endDeathCine();
     state.mode = 'dance';
     root.classList.add('dancing');
     state.danceTries++;
@@ -308,6 +305,8 @@ export function startGame(root, opts) {
   }
 
   function revive() {
+    endDeathCine();
+    $('.g-dead').hidden = true;
     player.hp = DEER_HP * 0.5;
     player.inv = 3;
     player.stun = 0;
@@ -521,7 +520,7 @@ export function startGame(root, opts) {
           state.shake = 0.3;
           puff(tr.to.x, tr.to.y, tr.to.z, Math.random() < 0.5 ? 0x9a6232 : 0xffffff, 3, 3);
           updateDeerHp();
-          if (player.hp <= 0) { deerDies(); banner('Пингвины не шутят 💀', 1800); break; }
+          if (player.hp <= 0) { deerDies(); break; }
         }
       }
     }
@@ -631,14 +630,107 @@ export function startGame(root, opts) {
     }, 2200);
   }
 
+  // ---------- кино-сцена смерти: кровь, «Это конец?», «НЕТ», Санта с неба ----------
+  const drama = $('.g-drama');
+  const bloodMat = new THREE.MeshBasicMaterial({ color: 0x6e0008, transparent: true, opacity: 0.92, depthWrite: false });
+  const blood = new THREE.Group();
+  [[0, 0, 1.3], [0.7, 0.3, 0.7], [-0.6, 0.5, 0.6], [0.2, -0.8, 0.55], [-0.9, -0.4, 0.4], [1.3, -0.5, 0.3]].forEach(([x, z, r]) => {
+    const c = new THREE.Mesh(new THREE.CircleGeometry(r, 20), bloodMat);
+    c.rotation.x = -Math.PI / 2;
+    c.position.set(x, 0.02 + r * 0.001, z);
+    blood.add(c);
+  });
+  blood.visible = false;
+  scene.add(blood);
+  const santa = makeSanta();
+  santa.visible = false;
+  scene.add(santa);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 2.2, 24, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  scene.add(beam);
+  function dramaText(text, cls) {
+    drama.textContent = text;
+    drama.className = 'g-drama';
+    void drama.offsetWidth;
+    if (text) drama.className = 'g-drama on ' + (cls || '');
+  }
+  function endDeathCine() {
+    root.classList.remove('cine', 'death', 'holy');
+    cine.classList.remove('on');
+    dramaText('');
+    blood.visible = false;
+    santa.visible = false;
+    beam.material.opacity = 0;
+    caption('');
+  }
+  function updateDeath(rdt) {
+    const dd = state.dd;
+    dd.t += rdt;
+    const D = dd.t, pos = deer.root.position;
+    blood.position.set(pos.x, 0, pos.z);
+    blood.scale.setScalar(0.15 + Math.min(1, D / 3.5) * 0.85);
+    if (!dd.q && D > 1.3) { dd.q = true; dramaText('Это конец?', 'q'); music.fx(196, 185, 1.6, 'triangle', 0.08); }
+    if (!dd.no && D > 3.3) {
+      dd.no = true;
+      dramaText('НЕТ.', 'no');
+      root.classList.add('holy');
+      state.shake = 0.4;
+      music.bang(0.25, 0.5, 300);
+      buzz([60, 40, 120]);
+    }
+    if (!dd.santa && D > 4.0) {
+      dd.santa = true;
+      santa.visible = true;
+      // небесный хор
+      [523, 659, 784, 1047].forEach((f, i) => music.fx(f, f, 1.8, 'sine', 0.05, i * 0.12));
+      music.play('jingle', { rate: 0.8 });
+    }
+    if (dd.santa) {
+      const k = Math.min(1, (D - 4.0) / 2.4), e = 1 - Math.pow(1 - k, 3);
+      santa.position.set(pos.x, 15 - e * 12.2 + Math.sin(D * 2) * 0.12, pos.z - 0.6);
+      santa.rotation.y = Math.sin(D) * 0.2;
+      santa.userData.halo.rotation.z += rdt * 2;
+      beam.position.set(pos.x, 12, pos.z);
+      beam.material.opacity = Math.min(0.35, (D - 4.0) * 0.4);
+    }
+    if (!dd.ask && D > 6.6) {
+      dd.ask = true;
+      dramaText('');
+      $('.g-dead').hidden = false;
+    }
+    // камера: низкий крупный план тела → отъезд вверх к Санте
+    const a = player.yaw + 0.7 + D * 0.12;
+    if (!dd.santa) {
+      // сверху-сбоку, чтобы пингвины не закрывали тело
+      const q = Math.min(1, D / 3);
+      const r = 2.6 - q * 0.7;
+      // смотрим между телом и мордой, чтобы было видно глаза павшего героя
+      const hd = deer.head.getWorldPosition(camTmp);
+      const lx = (pos.x + hd.x * 2) / 3, lz = (pos.z + hd.z * 2) / 3;
+      camera.position.set(lx + Math.sin(a) * r, 2.9 - q * 0.6, lz + Math.cos(a) * r);
+      camera.lookAt(lx, 0.4, lz);
+    } else {
+      const k = Math.min(1, (D - 4.0) / 2.4), e = k * k * (3 - 2 * k);
+      const r = 1.9 + e * 6;
+      camera.position.set(pos.x + Math.sin(a) * r, 2.3 + e * 3.2, pos.z + Math.cos(a) * r);
+      camera.lookAt(pos.x, 0.4 + e * 2.4, pos.z);
+    }
+    if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.4));
+    camPos.copy(camera.position);
+  }
+
   function deerDies() {
     state.mode = 'dead';
+    state.dd = { t: 0 };
+    root.classList.add('cine', 'death');
+    root.classList.remove('low');
+    cine.classList.add('on');
+    caption('');
+    blood.visible = true;
+    puff(deer.root.position.x, 1.0, deer.root.position.z, 0x9b0010, 30, 4);
     state.deaths++;
     state.ambushDone = true;
     state.timeScale = 1;
-    root.classList.remove('cine');
-    cine.classList.remove('on');
-    caption('');
     for (const tr of tracers) scene.remove(tr.m);
     tracers.length = 0;
     for (const q of peng) if (q.gun) q.gun.userData.flash.visible = false;
@@ -650,7 +742,6 @@ export function startGame(root, opts) {
     buzz([100, 80, 200]);
     for (const f of fishes) scene.remove(f.m);
     fishes.length = 0;
-    setTimeout(() => { if (!destroyed && state.mode === 'dead') $('.g-dead').hidden = false; }, 1400);
   }
 
   function confetti() {
@@ -850,7 +941,7 @@ export function startGame(root, opts) {
       if (state.mode === 'dead') {
         // окружают павшего оленя и потирают ласты
         const dx = pos.x - pp.x, dz = pos.z - pp.z, d = Math.hypot(dx, dz) || 1;
-        if (d > 2.2) { pp.x += (dx / d) * 2 * dt; pp.z += (dz / d) * 2 * dt; }
+        if (d > 3.2) { pp.x += (dx / d) * 2 * dt; pp.z += (dz / d) * 2 * dt; }
         p.root.rotation.y = lerpAngle(p.root.rotation.y, Math.atan2(dx, dz), dt * 6);
         p.flippers.forEach((f, i) => (f.rotation.z = (i ? -1 : 1) * (0.6 + Math.sin(t * 16 + i) * 0.3)));
         p.g.position.y = Math.abs(Math.sin(t * 5 + p.phase)) * 0.15;
@@ -974,7 +1065,7 @@ export function startGame(root, opts) {
     // в засаде камера отъезжает, чтобы были видны стрелки
     const cx = pos.x, cz = pos.z;
     state.shake = Math.max(0, state.shake - dt);
-    if (!amb) {
+    if (!amb && !dead) {
       const want = tmp.set(cx, pos.y + (dead ? 6 : 12), cz + (dead ? 6 : 11));
       camPos.lerp(want, Math.min(1, dt * (dead ? 2 : 5)));
       camera.position.copy(camPos);
@@ -1017,8 +1108,11 @@ export function startGame(root, opts) {
     raf = requestAnimationFrame(frame);
     if (state.mode !== 'dance') {
       try {
-        update(dt);
+        // смерть в замедлении
+        const slow = state.mode === 'dead' && state.dd && state.dd.t < 1.6 ? 0.35 : 1;
+        update(dt * slow);
         updateAmbush(dt);
+        if (state.mode === 'dead') updateDeath(dt);
       } catch (e) { console.error(e); }
       renderer.render(scene, camera);
       placeLabels();

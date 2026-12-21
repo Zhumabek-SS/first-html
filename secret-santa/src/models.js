@@ -207,3 +207,37 @@ export function makeAK() {
   g.userData.flash = flash;
   return g;
 }
+
+// Санта, спускающийся с неба (для кино-сцены смерти оленя)
+export function makeSanta() {
+  const root = new THREE.Group();
+  const red = M(0xd62839), white = M(0xffffff), skin = M(0xffc9a3), black = M(0x111111), gold = M(0xffd166);
+  mesh(new THREE.SphereGeometry(0.75, 18, 14), red, 0, 1.0, 0, root).scale.set(1, 1.1, 0.9);
+  mesh(new THREE.TorusGeometry(0.72, 0.08, 6, 24), black, 0, 0.95, 0, root).rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(0.26, 0.2, 0.08), gold, 0, 0.95, 0.68, root);
+  mesh(new THREE.SphereGeometry(0.42, 16, 12), skin, 0, 2.05, 0, root);
+  const beard = mesh(new THREE.SphereGeometry(0.42, 14, 10), white, 0, 1.78, 0.18, root);
+  beard.scale.set(1, 1.25, 0.7);
+  mesh(new THREE.SphereGeometry(0.09, 8, 8), M(0xff8a7a), 0, 2.08, 0.42, root);
+  for (const s of [-1, 1]) {
+    mesh(new THREE.SphereGeometry(0.05, 8, 8), black, s * 0.14, 2.2, 0.37, root);
+    const brow = mesh(new THREE.BoxGeometry(0.16, 0.05, 0.05), white, s * 0.15, 2.3, 0.36, root);
+    brow.rotation.z = s * 0.25;
+    const arm = new THREE.Group();
+    arm.position.set(s * 0.7, 1.45, 0);
+    arm.rotation.z = s * 2.3; // руки вверх: «аллилуйя»
+    root.add(arm);
+    mesh(new THREE.CapsuleGeometry(0.16, 0.5, 4, 10), red, 0, -0.35, 0, arm);
+    mesh(new THREE.SphereGeometry(0.17, 10, 8), white, 0, -0.75, 0, arm);
+  }
+  mesh(new THREE.TorusGeometry(0.4, 0.1, 8, 20), white, 0, 2.35, 0, root).rotation.x = Math.PI / 2;
+  const hat = mesh(new THREE.ConeGeometry(0.4, 0.8, 14), red, 0, 2.75, 0, root);
+  hat.rotation.z = -0.3;
+  mesh(new THREE.SphereGeometry(0.12, 8, 8), white, 0.2, 3.1, 0, root);
+  for (const s of [-1, 1]) mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.35, 10), black, s * 0.3, 0.15, 0.1, root);
+  // нимб
+  const halo = mesh(new THREE.TorusGeometry(0.45, 0.05, 6, 28), new THREE.MeshBasicMaterial({ color: 0xffe680 }), 0, 3.4, 0, root);
+  halo.rotation.x = Math.PI / 2;
+  root.userData.halo = halo;
+  return root;
+}
