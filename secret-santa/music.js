@@ -139,6 +139,64 @@ export class Music {
     this.rate = 1;
     this.timer = null;
     this.src = null;
+    if (typeof window !== 'undefined') this.installUnlock();
+  }
+
+  // ---------- iPhone / Telegram: разблокировка звука ----------
+  // iOS включает звук только по «настоящему» касанию (touchend/click), а беззвучный режим
+  // глушит WebAudio. Лечим: на каждом касании будим AudioContext, играем тишину,
+  // и держим тихий <audio> в цикле — тогда iOS считает страницу медиаплеером и звук идёт
+  // даже при включённом беззвучном режиме.
+  installUnlock() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    const handler = () => this.unlock();
+    for (const ev of ['touchend', 'click', 'keydown', 'pointerup']) window.addEventListener(ev, handler, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) { this.ctx.suspend(); if (this.tag) this.tag.pause(); }
+      else this.unlock();
+    });
+  }
+
+  silentTag() {
+    if (this.tag) return this.tag;
+    // 1 секунда тишины: WAV 8 кГц, 8 бит
+    const n = 8000, b = new ArrayBuffer(44 + n), v = new DataView(b);
+    const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    const a = document.createElement('audio');
+    a.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    a.loop = true;
+    a.setAttribute('playsinline', '');
+    a.setAttribute('webkit-playsinline', '');
+    a.preload = 'auto';
+    a.volume = 0.01;
+    this.tag = a;
+    return a;
+  }
+
+  unlock() {
+    const ctx = this.init();
+    if (!ctx) return;
+    if (ctx.state !== 'running') { try { ctx.resume(); } catch (e) {} }
+    if (!this.unlocked) {
+      // короткий пустой звук прямо в обработчике касания — так iOS «открывает» звук
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = ctx.createBuffer(1, 1, 22050);
+        src.connect(ctx.destination);
+        src.start(0);
+        this.unlocked = true;
+      } catch (e) {}
+    }
+    if (this.enabled && /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) {
+      const t = this.silentTag();
+      if (t.paused) t.play().catch(() => {});
+    }
   }
 
   init() {
@@ -157,7 +215,7 @@ export class Music {
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') { try { this.ctx.resume(); } catch (e) {} }
     return this.ctx;
   }
 
@@ -165,6 +223,8 @@ export class Music {
     this.enabled = on;
     localStorage.setItem('ss_music', on ? '1' : '0');
     if (this.master) this.master.gain.setTargetAtTime(on ? 0.6 : 0, this.ctx.currentTime, 0.05);
+    if (!on && this.tag) this.tag.pause();
+    if (on) this.unlock();
   }
 
   // ---------- инструменты ----------

@@ -251,18 +251,13 @@ musicBtn.onclick = (e) => {
   syncMusic();
 };
 // браузеры дают включить звук только после первого касания
+// (на iPhone — только по touchend/click; разблокировку звука делает music.js)
 const kick = () => {
+  music.unlock();
   if ($('game').hidden) music.play('jingle');
-  window.removeEventListener('pointerdown', kick);
-  window.removeEventListener('keydown', kick);
+  for (const ev of ['touchend', 'click', 'keydown']) window.removeEventListener(ev, kick);
 };
-window.addEventListener('pointerdown', kick);
-window.addEventListener('keydown', kick);
-document.addEventListener('visibilitychange', () => {
-  if (!music.ctx) return;
-  if (document.hidden) music.ctx.suspend();
-  else music.ctx.resume();
-});
+for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, kick);
 
 // ---------- старт и опрос ----------
 refresh();

@@ -66,7 +66,7 @@ export function startGame(root, opts) {
         <div class="g-emoji g-sound-ico">🔊</div>
         <h2>Включи звук!</h2>
         <p><b>Весь прикол — в звуке:</b> музыка, автоматы, драма и песня для танца на шесте.</p>
-        <p class="g-small">Сделай громкость телефона погромче и сними беззвучный режим. Кнопка 🔊 сверху справа должна быть включена.</p>
+        <p class="g-small">Сделай громкость погромче. Кнопка 🔊 сверху справа должна быть включена. На iPhone, если всё равно тихо, — сними беззвучный режим (переключатель сбоку) и нажми кнопку ниже ещё раз.</p>
         <button class="g-btn g-sound-on">🔊 Звук включён, погнали!</button>
         <button class="g-btn ghost g-sound-off">Играть без звука (скучно)</button>
       </div>
@@ -92,7 +92,9 @@ export function startGame(root, opts) {
   const canvas = $('.g-canvas');
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // на телефонах ограничиваем чёткость: иначе iPhone (особенно во встроенном браузере Telegram) лагает
+  const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touch ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -264,6 +266,14 @@ export function startGame(root, opts) {
     input.x = input.z = 0;
     joy.classList.remove('on');
   }
+  // Telegram / iOS: не даём пальцу скроллить страницу и тянуть окно браузера —
+  // иначе система перехватывает жест и джойстик «отпускается» (pointercancel)
+  const noScroll = (e) => { if (e.cancelable) e.preventDefault(); };
+  root.addEventListener('touchmove', noScroll, { passive: false });
+  root.addEventListener('gesturestart', noScroll, { passive: false });
+  root.addEventListener('dblclick', noScroll);
+  root.addEventListener('contextmenu', noScroll); // долгое нажатие (длинные плитки) не вызывает меню
+  document.documentElement.style.overscrollBehavior = 'none';
   root.addEventListener('pointerdown', joyDown);
   window.addEventListener('pointermove', joyMove);
   window.addEventListener('pointerup', joyUp);
