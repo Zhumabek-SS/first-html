@@ -29,10 +29,39 @@ redis.call('HDEL', KEYS[1], ARGV[1])
 return 'OK'
 `;
 
+// Ищем настройки базы под любыми именами, которые создаёт Vercel:
+// KV_REST_API_URL, UPSTASH_REDIS_REST_URL, с любым префиксом (STORAGE_KV_REST_API_URL и т.п.) — это REST Upstash;
+// REDIS_URL / *_REDIS_URL (redis:// или rediss://) — обычное TCP-подключение (Upstash или Redis Cloud).
 function redisConfig() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  return url && token ? { url: url.replace(/\/$/, ''), token } : null;
+  const env = process.env;
+  const keys = Object.keys(env).filter((k) => env[k]);
+  const urlKey = ['KV_REST_API_URL', 'UPSTASH_REDIS_REST_URL'].find((k) => env[k]) || keys.find((k) => /(KV_REST_API_URL|REDIS_REST_URL)$/.test(k));
+  if (urlKey) {
+    const tokKey = [urlKey.replace(/URL$/, 'TOKEN')].find((k) => env[k]) || keys.find((k) => /(KV_REST_API_TOKEN|REDIS_REST_TOKEN)$/.test(k) && !/READ_ONLY/.test(k));
+    if (tokKey) return { kind: 'rest', url: env[urlKey].replace(/\/$/, ''), token: env[tokKey] };
+  }
+  const tcpKey = ['REDIS_URL', 'KV_URL'].find((k) => env[k] && /^rediss?:/.test(env[k])) || keys.find((k) => /(REDIS_URL|KV_URL)$/.test(k) && /^rediss?:/.test(env[k]));
+  if (tcpKey) return { kind: 'tcp', url: env[tcpKey] };
+  return null;
+}
+// имена (не значения!) переменных, похожих на базу — чтобы подсказать, что не так
+function envHint() {
+  return Object.keys(process.env).filter((k) => /REDIS|KV_|UPSTASH|STORAGE/.test(k)).sort();
+}
+
+// TCP-клиент (пакет redis) — один на процесс, переиспользуется между запросами
+function tcpPipe(url) {
+  let clientP = globalThis.__ssRedis;
+  if (!clientP) {
+    const { createClient } = require('redis');
+    const c = createClient({ url, socket: { connectTimeout: 5000, reconnectStrategy: (n) => (n > 3 ? false : 200) } });
+    c.on('error', () => {});
+    clientP = globalThis.__ssRedis = c.connect().then(() => c).catch((e) => { globalThis.__ssRedis = null; throw e; });
+  }
+  return async (cmds) => {
+    const c = await clientP;
+    return Promise.all(cmds.map((cmd) => c.sendCommand(cmd.map(String))));
+  };
 }
 
 function pairs(flat) {
@@ -42,7 +71,8 @@ function pairs(flat) {
 }
 
 function redisStore(cfg) {
-  async function pipe(cmds) {
+  const pipe = cfg.kind === 'tcp' ? tcpPipe(cfg.url) : restPipe;
+  async function restPipe(cmds) {
     const r = await fetch(cfg.url + '/pipeline', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
@@ -135,4 +165,4 @@ function getStore() {
   return cfg ? redisStore(cfg) : memoryStore();
 }
 
-module.exports = { getStore, MAX };
+module.exports = { getStore, MAX, envHint };

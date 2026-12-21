@@ -118,6 +118,7 @@ function render(s) {
   $('btnShare').hidden = s.drawn;
   $('btnDemo').hidden = s.drawn;
   $('storageWarn').hidden = !(s.storage === 'memory' && !/^(localhost|127\.)/.test(location.hostname));
+  if (s.storage === 'memory') $('storageHint').textContent = s.envHint && s.envHint.length ? 'Сервер видит: ' + s.envHint.join(', ') : 'Сервер не видит ни одной переменной базы.';
   $('secretNote').hidden = !(s.drawn && s.joined);
   if (s.drawn && s.joined && s.iRevealed && !myTarget) loadTarget();
 }

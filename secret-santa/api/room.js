@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { getStore, MAX } = require('../lib/store');
+const { getStore, MAX, envHint } = require('../lib/store');
 
 const ROOM_RE = /^[a-z0-9-]{1,32}$/;
 const ID_RE = /^[A-Za-z0-9-]{16,64}$/;
@@ -94,6 +94,7 @@ function view(room, s, id, store) {
     room,
     max: MAX,
     storage: store.kind,
+    ...(store.kind === 'memory' ? { envHint: envHint() } : {}),
     players: s.players.map((p) => ({ name: p.name, me: p.id === id, revealed: !!s.revealed[p.id] })),
     joined: !!me,
     myName: me ? me.name : null,
