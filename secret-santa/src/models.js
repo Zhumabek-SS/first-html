@@ -165,18 +165,43 @@ export function makeGift(color, ribbon) {
 
 // Мультяшный автомат для пингвинов
 export function makeAK() {
+  // узнаваемый АК-47: изогнутый «рожок», деревянные приклад/цевьё, газовая трубка, мушка, дульный тормоз
   const g = new THREE.Group();
-  const metal = M(0x2b2d33), wood = M(0x9c5a2b);
-  mesh(new THREE.BoxGeometry(0.1, 0.13, 0.55), metal, 0, 0, 0.05, g);
-  const barrel = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8), metal, 0, 0.03, 0.55, g);
+  const metal = M(0x2b2d33), wood = M(0xa0522d), dark = M(0x16171a);
+  mesh(new THREE.BoxGeometry(0.1, 0.12, 0.5), metal, 0, 0, 0.02, g); // ствольная коробка
+  mesh(new THREE.BoxGeometry(0.09, 0.04, 0.42), metal, 0, 0.075, 0.0, g); // крышка
+  const barrel = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.62, 8), dark, 0, 0.02, 0.58, g);
   barrel.rotation.x = Math.PI / 2;
-  mesh(new THREE.BoxGeometry(0.11, 0.1, 0.25), wood, 0, -0.01, 0.42, g);
-  mesh(new THREE.BoxGeometry(0.09, 0.14, 0.32), wood, 0, -0.04, -0.35, g);
-  const mag = mesh(new THREE.BoxGeometry(0.07, 0.26, 0.1), M(0xb5652a), 0, -0.17, 0.14, g);
-  mag.rotation.x = 0.35;
-  mesh(new THREE.BoxGeometry(0.05, 0.12, 0.06), wood, 0, -0.1, -0.12, g);
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
-  flash.position.set(0, 0.03, 0.86);
+  const gas = mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.34, 8), metal, 0, 0.075, 0.42, g); // газовая трубка
+  gas.rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(0.06, 0.09, 0.05), metal, 0, 0.05, 0.6, g); // газовый блок
+  mesh(new THREE.BoxGeometry(0.11, 0.09, 0.3), wood, 0, -0.01, 0.38, g); // цевьё
+  mesh(new THREE.BoxGeometry(0.08, 0.05, 0.22), wood, 0, 0.08, 0.38, g); // накладка
+  mesh(new THREE.BoxGeometry(0.02, 0.09, 0.02), metal, 0, 0.08, 0.84, g); // мушка
+  mesh(new THREE.BoxGeometry(0.07, 0.04, 0.02), metal, 0, 0.05, 0.84, g);
+  const brake = mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.1, 8), dark, 0, 0.02, 0.92, g); // дульный тормоз
+  brake.rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(0.03, 0.04, 0.06), metal, 0, 0.09, 0.2, g); // прицел
+  // приклад: деревянный, книзу
+  const stock = mesh(new THREE.BoxGeometry(0.08, 0.13, 0.42), wood, 0, -0.07, -0.4, g);
+  stock.rotation.x = -0.22;
+  mesh(new THREE.BoxGeometry(0.085, 0.2, 0.05), wood, 0, -0.12, -0.6, g).rotation.x = -0.22;
+  // пистолетная рукоять
+  const grip = mesh(new THREE.BoxGeometry(0.06, 0.16, 0.07), wood, 0, -0.12, -0.12, g);
+  grip.rotation.x = -0.35;
+  const guard = mesh(new THREE.TorusGeometry(0.05, 0.01, 4, 10, Math.PI), metal, 0, -0.06, -0.02, g); // спусковая скоба
+  guard.rotation.set(0, Math.PI / 2, Math.PI);
+  // изогнутый магазин-«рожок» из сегментов
+  const mag = new THREE.Group();
+  mag.position.set(0, -0.06, 0.1);
+  g.add(mag);
+  const magMat = M(0xb5652a);
+  for (let i = 0; i < 5; i++) {
+    const seg = mesh(new THREE.BoxGeometry(0.06, 0.07, 0.11), magMat, 0, -0.035 - i * 0.065, 0.02 + i * i * 0.012 + i * 0.01, mag);
+    seg.rotation.x = 0.12 + i * 0.12;
+  }
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+  flash.position.set(0, 0.02, 1.02);
   flash.visible = false;
   g.add(flash);
   g.userData.flash = flash;

@@ -1,6 +1,8 @@
-// Мини-игра «Олень на шесте»: ритм-игра на 4 стрелки. Пингвины смотрят, хлопают и облизываются.
+// Мини-игра «Олениха на шесте»: ритм-игра на 4 стрелки.
+// Стрелки летят с краёв экрана к кольцам ВОКРУГ оленихи — глаз всё время на ней.
 import * as THREE from 'three';
-import { makeReindeer, makePenguin, makeFish, mesh, M, rand } from './models.js';
+import { makePenguin, makeFish, mesh, M, rand } from './models.js';
+import { makeDoe, POSES, blendPose, applyPose } from './doe.js';
 
 const LANES = [
   { key: '←', color: '#ff4d9d', codes: ['ArrowLeft', 'KeyD'] },
@@ -8,47 +10,28 @@ const LANES = [
   { key: '↑', color: '#06d6a0', codes: ['ArrowUp', 'KeyJ'] },
   { key: '→', color: '#ffd166', codes: ['ArrowRight', 'KeyK'] },
 ];
-const TRAVEL = 1.35; // сек. от появления стрелки до линии
+const TRAVEL = 1.35; // сек. от появления стрелки до кольца
 const WIN_PERFECT = 0.075, WIN_GOOD = 0.15, WIN_MISS = 0.19;
 const SONG_LEN = 34; // берём первые ~34 с песни
 export const PASS = 0.5; // средняя сложность: нужно 50%
 const GREAT = 0.6; // от 60% — особая похвала
 
-const MISS_LINES = [
-  'Пингвины точат вилки 🍴',
-  'Кто-то в зале сказал «оленина»…',
-  'Публика достаёт соль и перец 🧂',
-  'Шест скользкий, а пингвины голодные',
-  'Санта не придёт. Санта занят.',
-  'В меню: олень. Пока под вопросом.',
-  'Пингвин в первом ряду повязал вторую салфетку',
-];
-const HIT_LINES = [
-  'Пингвин кинул рыбу-чаевые 🐟',
-  'Публика пускает слюни 🤤',
-  'Вот это пластика!',
-  'Пингвины забыли про ужин… ненадолго',
-  'Рудольф, ты рождён для шеста',
-  'Кто-то в зале прослезился',
-];
-const BUBBLE_MISS = ['🍴', '🤤', 'Ням…', 'Мы подождём', '🧂', 'Вкусненько'];
-const BUBBLE_HIT = ['👏', 'ЕЩЁ!', '😍', '🐟💸', 'Браво!', 'Огонь!'];
-// что пингвины кричат, когда олень хорошо танцует
+// всё короткое: одна фраза за раз
 const HOT_LINES = [
-  'Какой грязный олень 😏', 'Да, детка!', 'Ты моя сушка 🥨', 'Ох уж эти копытца…', 'Рогатый, ты горяч 🔥',
-  'Я забыл, зачем взял вилку', 'Мамочки…', 'Это лучше, чем рыба', 'Я бы тебя съел… от восторга',
-  'Где мои чаевые-рыбки?!', 'Шест плачет от зависти', 'Санта, отвернись!', 'Покрути ещё рогами',
-  'Ради этого я и выжил', 'Моя жена не должна это видеть', 'Ужин подождёт. Наверное.',
+  'Какой грязный олень 😏', 'Да, детка!', 'Ты моя сушка 🥨', 'Ох уж эти копытца…', 'Рогатая, ты горяча 🔥',
+  'Я забыл, зачем вилка', 'Мамочки…', 'Лучше, чем рыба', 'Санта, отвернись!', 'Жена не узнает 🤫',
+  'Беру на ужин. И в жёны.', 'Крути, ужин, крути', 'Я плачу рыбой 🐟', 'Вот это филе…', 'Шест плачет',
 ];
-const COMBO_SHOUTS = { 5: 'КОМБО ×5 🔥', 10: 'КОМБО ×10 💃', 15: 'ГРЯЗНЫЙ ОЛЕНЬ ×15 😈', 20: 'КОМБО ×20 🤯', 30: 'ЛЕГЕНДА ШЕСТА ×30 👑', 40: 'ПИНГВИНЫ В ОБМОРОКЕ ×40', 50: '×50 ЭТО ЗАКОННО?!' };
+const MISS_LINES = [
+  'Вилки наготове 🍴', 'Пахнет олениной', 'Соль. Перец. Ты.', 'Упала — сочнее будет', 'Ужин сам падает 🍽',
+  'Санта не спасёт', 'Кто заказал тартар?', 'Мягонькая…', 'Отбивная готова',
+];
+const COMBO_SHOUTS = { 5: '×5 🔥', 10: '×10 ГРЯЗНО 😈', 15: '×15 ДА, ДЕТКА', 20: '×20 🤯', 30: '×30 ЛЕГЕНДА 👑', 40: '×40 ПИНГВИНЫ В ОБМОРОКЕ', 50: '×50 ЭТО ЗАКОННО?!' };
 const GREAT_ENDINGS = [
-  'Как человек ты так себе, но как грязный олень — бесценен.',
-  'Мама бы не гордилась. Зато пингвины — очень.',
-  'Ужин отменяется: ты больше не еда, ты — развлечение.',
-  'Санта уволил бы тебя из упряжки. Пингвины берут в штат.',
-  'Как олень ты так себе, но как танцор шеста — машина.',
-  'Пингвины скинулись тебе на рыбу. Это лучшее, что с тобой случалось.',
-  'Ты не спас Рождество, но спас свою задницу. Технически — тоже подвиг.',
+  'Как человек ты норм, но грязный олень из тебя лучше.',
+  'Мама бы не гордилась. Пингвины — очень.',
+  'Ты больше не ужин. Ты — десерт.',
+  'Упряжка уволила. Шест — нанял.',
 ];
 
 let cache = null;
@@ -70,28 +53,29 @@ async function loadSong(music) {
   return cache;
 }
 
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const ease = (k) => (k < 0.2 ? k / 0.2 : k > 0.7 ? Math.max(0, (1 - k) / 0.3) : 1); // быстро вошла, подержала, вышла
+
 export function runDance({ root, renderer, music, attempt = 1 }) {
   return new Promise(async (resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'd-wrap';
     wrap.innerHTML = `
       <div class="d-top">
-        <div class="d-title">💃 Рудольф на шесте <span class="d-try">попытка ${attempt}</span></div>
+        <span class="d-try">💃 #${attempt}</span>
         <div class="d-meter"><i></i><b style="left:${PASS * 100}%"></b></div>
-        <div class="d-pct">0% <small>/ нужно ${Math.round(PASS * 100)}%</small></div>
+        <span class="d-pct">0%</span>
+        <span class="d-combo"></span>
       </div>
-      <div class="d-bubbles"></div>
-      <div class="d-caption">Пингвины повязали салфетки. Танцуй, или станешь ужином 🍴</div>
-      <div class="d-judge"></div>
-      <div class="d-combo"></div>
+      <div class="d-say"></div>
       <div class="d-strobe"></div>
-      <div class="d-shout"></div>
-      <div class="d-lanes">${LANES.map((l, i) => `<div class="d-lane" data-i="${i}"><div class="d-target" style="--c:${l.color}">${l.key}</div></div>`).join('')}</div>
+      <div class="d-field">${LANES.map((l, i) => `<div class="d-rec" data-i="${i}" style="--c:${l.color}">${l.key}</div>`).join('')}</div>
       <div class="d-btns">${LANES.map((l, i) => `<button class="d-btn" data-i="${i}" style="--c:${l.color}">${l.key}</button>`).join('')}</div>
       <div class="d-count">Загрузка…</div>`;
     root.appendChild(wrap);
     const $ = (s) => wrap.querySelector(s);
-    const lanesEl = $('.d-lanes');
+    const field = $('.d-field');
+    const recs = [...wrap.querySelectorAll('.d-rec')];
 
     // ---------- сцена ----------
     const scene = new THREE.Scene();
@@ -100,8 +84,11 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 60);
     scene.add(new THREE.HemisphereLight(0x8a6cff, 0x220a33, 0.9));
     const top = new THREE.PointLight(0xffffff, 30, 12);
-    top.position.set(0, 5.5, 2);
+    top.position.set(0, 5.5, 3);
     scene.add(top);
+    const front = new THREE.PointLight(0xffb3d9, 14, 9);
+    front.position.set(0.5, 2, 3.5);
+    scene.add(front);
     const spots = [0xff4d9d, 0x4cc9f0].map((c, i) => {
       const s = new THREE.SpotLight(c, 80, 20, 0.45, 0.5);
       s.position.set(i ? 4 : -4, 7, 3);
@@ -112,20 +99,18 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 40), M(0x2a1240));
     floor.rotation.x = -Math.PI / 2;
     scene.add(floor);
-    const stage = mesh(new THREE.CylinderGeometry(1.8, 1.9, 0.3, 32), M(0x3a1b5c), 0, 0.15, 0, scene);
+    mesh(new THREE.CylinderGeometry(1.8, 1.9, 0.3, 32), M(0x3a1b5c), 0, 0.15, 0, scene);
     const neon = mesh(new THREE.TorusGeometry(1.85, 0.05, 8, 48), new THREE.MeshBasicMaterial({ color: 0xff4d9d }), 0, 0.31, 0, scene);
     neon.rotation.x = Math.PI / 2;
-    const pole = mesh(new THREE.CylinderGeometry(0.06, 0.06, 6, 16), new THREE.MeshPhongMaterial({ color: 0xdddddd, specular: 0xffffff, shininess: 120, emissive: 0x333333 }), 0, 3, 0, scene);
+    mesh(new THREE.CylinderGeometry(0.05, 0.05, 6, 16), new THREE.MeshPhongMaterial({ color: 0xdddddd, specular: 0xffffff, shininess: 120, emissive: 0x333333 }), 0, 3, 0, scene);
     const ball = mesh(new THREE.IcosahedronGeometry(0.4, 1), new THREE.MeshPhongMaterial({ color: 0xcccccc, specular: 0xffffff, shininess: 200, flatShading: true, emissive: 0x222244 }), 0, 5.6, 0, scene);
-    // гирлянда по краю
     const bulbs = [];
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const c = [0xff4d6d, 0xffd166, 0x4cc9f0, 0x06d6a0][i % 4];
       bulbs.push(mesh(new THREE.SphereGeometry(0.07, 6, 6), new THREE.MeshBasicMaterial({ color: c }), Math.cos(a) * 1.92, 0.35, Math.sin(a) * 1.92, scene));
     }
-
-    // световое шоу: ещё прожекторы и лазеры от диско-шара, разгораются с комбо
+    // световое шоу: ещё прожекторы и лазеры, разгораются с комбо
     [0xffd166, 0x06d6a0].forEach((c, i) => {
       const s = new THREE.SpotLight(c, 0, 20, 0.35, 0.5);
       s.position.set(i ? 2.5 : -2.5, 7, -3);
@@ -136,10 +121,9 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const lasers = new THREE.Group();
     lasers.position.set(0, 5.6, 0);
     scene.add(lasers);
-    const laserCols = [0xff4d9d, 0x4cc9f0, 0x06d6a0, 0xffd166, 0xb388ff, 0xff4d6d, 0x4cc9f0, 0xffd166];
-    laserCols.forEach((c, i) => {
+    [0xff4d9d, 0x4cc9f0, 0x06d6a0, 0xffd166, 0xb388ff, 0xff4d6d, 0x4cc9f0, 0xffd166].forEach((c, i, arr) => {
       const pivot = new THREE.Group();
-      pivot.rotation.y = (i / laserCols.length) * Math.PI * 2;
+      pivot.rotation.y = (i / arr.length) * Math.PI * 2;
       pivot.rotation.z = 0.9 + (i % 2) * 0.35;
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.06, 12, 6, 1, true),
         new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -150,29 +134,22 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const laserMats = lasers.children.map((p) => p.children[0].material);
     let heat = 0; // 0..1 — накал шоу
 
-    // олень
-    const deer = makeReindeer();
-    deer.bat.visible = false;
+    // олениха: вращается вокруг шеста (orbit), правой рукой держится за шест
+    const doe = makeDoe();
     const orbit = new THREE.Group();
     orbit.position.y = 0.3;
     scene.add(orbit);
     const holder = new THREE.Group();
-    holder.position.set(0, 0, 0.75);
+    holder.position.set(0.42, 0, 0.12);
     orbit.add(holder);
-    holder.add(deer.root);
-    deer.root.rotation.order = 'YXZ';
-    // красная шапочка для образа
-    const cap = mesh(new THREE.ConeGeometry(0.22, 0.45, 12), M(0xd62839), 0, 0.42, 0, deer.head);
-    cap.rotation.z = 0.4;
-    mesh(new THREE.SphereGeometry(0.07, 8, 8), M(0xffffff), 0.17, 0.6, 0, deer.head);
+    holder.add(doe.root);
 
-    // публика
-    const crowdPos = [[-2.3, 1.7], [2.3, 1.7], [1.4, -2.6]];
+    // публика: два пингвина у сцены спереди (видно краем), один сзади
+    const crowdPos = [[-1.8, 1.2], [2.3, 0.5], [-1.5, -1.9]];
     const crowd = crowdPos.map(([x, z], i) => {
       const p = makePenguin(i);
       p.root.position.set(x, 0, z);
       p.root.rotation.y = Math.atan2(-x, -z);
-      // салфетка и вилка
       const bib = mesh(new THREE.ConeGeometry(0.28, 0.42, 3), M(0xffffff), 0, 1.05, 0.42, p.g);
       bib.rotation.x = Math.PI;
       bib.scale.z = 0.3;
@@ -182,29 +159,43 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.6, 6), M(0xcfd6e6), 0, 0.15, 0, fork);
       for (const dx of [-0.05, 0, 0.05]) mesh(new THREE.BoxGeometry(0.02, 0.16, 0.02), M(0xcfd6e6), dx, 0.52, 0, fork);
       scene.add(p.root);
-      const bub = document.createElement('div');
-      bub.className = 'd-bubble';
-      $('.d-bubbles').appendChild(bub);
-      return { ...p, bub, bubT: 0, greed: 0, clap: 0 };
+      return { ...p, greed: 0 };
     });
-
     const tips = [];
 
-    // ---------- раскладка ----------
+    // ---------- раскладка: крест колец вокруг оленихи ----------
+    const FOCUS = new THREE.Vector3(0.3, 1.6, 0);
+    let W = 1, H = 1, cx = 0, cy = 0, R = 100, ns = 50, padTop = 70, padBot = 80;
+    const recPos = [];
     function resize() {
-      const w = root.clientWidth, h = root.clientHeight;
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.fov = w < h ? 60 : 45;
-      // сцену поднимаем в верхнюю часть экрана, низ занимают стрелки
-      if (w > h && h < 500) camera.setViewOffset(w, h, w * 0.23, 0, w, h);
-      else camera.setViewOffset(w, h, 0, h * 0.2, w, h);
+      W = root.clientWidth; H = root.clientHeight;
+      renderer.setSize(W, H, false);
+      camera.aspect = W / H;
+      const portrait = W < H;
+      camera.fov = portrait ? 58 : 42;
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      padTop = 70;
+      padBot = $('.d-btns').offsetHeight + 8;
+      ns = Math.round(Math.max(42, Math.min(58, Math.min(W, H) * 0.13)));
+      wrap.style.setProperty('--ns', ns + 'px');
+      // центр креста — середина свободной зоны между верхней плашкой и кнопками
+      cx = W / 2;
+      cy = padTop + (H - padTop - padBot) * 0.5;
+      R = Math.min(W * 0.38, (H - padTop - padBot) * 0.36, 210);
+      recPos[0] = [cx - R, cy];
+      recPos[1] = [cx, cy + R];
+      recPos[2] = [cx, cy - R];
+      recPos[3] = [cx + R, cy];
+      recs.forEach((r, i) => (r.style.transform = `translate(${recPos[i][0]}px, ${recPos[i][1]}px)`));
+      // камера: сдвигаем кадр так, чтобы олениха была ровно в центре креста
+      camera.setViewOffset(W, H, 0, -(cy - H / 2), W, H);
       camera.updateProjectionMatrix();
     }
+    // откуда вылетает стрелка: с соответствующего края экрана
+    const startPos = (lane) => [[-ns, cy], [cx, H + ns], [cx, padTop - ns], [W + ns, cy]][lane];
     window.addEventListener('resize', resize);
     resize();
-    camera.position.set(0, 4.2, 9.6);
-    camera.lookAt(0, 1.7, 0);
 
     // ---------- состояние ----------
     const song = await loadSong(music);
@@ -212,8 +203,8 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const notes = song.notes.map((n) => ({ ...n, el: null, done: false }));
     const total = notes.length;
     let score = 0, combo = 0, maxCombo = 0, judged = 0;
-    let move = null; // текущий танцевальный приём
-    let spin = 0, spinTarget = 0, faceAway = 0;
+    let move = null; // текущий приём
+    let spin = 0, spinTarget = 0;
     let destroyed = false, finished = false;
     const lat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
     const t0 = ctx.currentTime + 3.3;
@@ -222,46 +213,42 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     const beatLen = 60 / song.bpm;
     const songTime = () => ctx.currentTime - t0 - lat;
 
-    let captionT = 0;
-    function caption(text) {
-      const c = $('.d-caption');
-      c.textContent = text;
-      c.classList.remove('on');
-      void c.offsetWidth;
-      c.classList.add('on');
-      captionT = 2.5;
+    // одна фраза за раз: новая не перебивает старую, пока та не дочитана (кроме выкриков комбо)
+    let sayT = 0;
+    function say(text, big = false) {
+      if (!big && sayT > 0) return;
+      const el = $('.d-say');
+      el.textContent = text;
+      el.className = 'd-say';
+      void el.offsetWidth;
+      el.className = 'd-say on' + (big ? ' big' : '');
+      sayT = big ? 1.4 : 1.7;
     }
-    function judge(text, cls) {
-      const j = $('.d-judge');
-      j.textContent = text;
-      j.className = 'd-judge on ' + cls;
-      void j.offsetWidth;
+    function flashRec(lane, cls) {
+      const r = recs[lane];
+      r.classList.remove('perfect', 'good', 'miss');
+      void r.offsetWidth;
+      r.classList.add(cls);
     }
-    function bubble(p, text) {
-      p.bub.textContent = text;
-      p.bubT = 1.8;
-    }
-    function updateMeter() {
+    function updateMeter(pop) {
       const pct = total ? score / total : 0;
       $('.d-meter i').style.width = Math.min(100, pct * 100) + '%';
       $('.d-meter').classList.toggle('ok', pct >= PASS);
-      $('.d-pct').innerHTML = `${Math.round(pct * 100)}% <small>/ нужно ${Math.round(PASS * 100)}%</small>`;
+      $('.d-pct').textContent = Math.round(pct * 100) + '%';
       const cEl = $('.d-combo');
-      if (combo >= 2) {
-        cEl.innerHTML = `<b>×${combo}</b><span>комбо</span>`;
-        cEl.className = 'd-combo on t' + Math.min(4, Math.floor(combo / 5));
-        cEl.style.animation = 'none';
-        void cEl.offsetWidth;
-        cEl.style.animation = '';
-      } else cEl.className = 'd-combo';
+      cEl.textContent = combo >= 2 ? '×' + combo : '';
+      cEl.className = 'd-combo t' + Math.min(4, Math.floor(combo / 5));
+      if (pop && combo >= 2) { void cEl.offsetWidth; cEl.classList.add('pop'); }
     }
 
+    let lockPose = false; // для тестов поз
     function doMove(lane, ok) {
-      if (!ok) { move = { type: 'slip', t: 0, dur: 0.7 }; return; }
-      if (lane === 0) { spinTarget -= Math.PI / 2; move = { type: 'spin', t: 0, dur: 0.35 }; }
-      if (lane === 3) { spinTarget += Math.PI / 2; move = { type: 'spin', t: 0, dur: 0.35 }; }
-      if (lane === 1) move = { type: 'twerk', t: 0, dur: 0.45 };
-      if (lane === 2) move = { type: 'climb', t: 0, dur: 0.5 };
+      if (lockPose) return;
+      if (!ok) { move = { pose: 'slip', t: 0, dur: 0.8 }; return; }
+      if (lane === 0) { spinTarget -= Math.PI; move = { pose: 'spin', t: 0, dur: 0.6 }; }
+      if (lane === 3) { spinTarget += Math.PI; move = { pose: 'spin', t: 0, dur: 0.6 }; }
+      if (lane === 1) move = { pose: 'drop', t: 0, dur: 0.6, twerk: true };
+      if (lane === 2) move = { pose: 'invert', t: 0, dur: 0.75 };
     }
 
     function hit(lane) {
@@ -284,59 +271,44 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       if (best.el) { best.el.classList.add('hit'); const el = best.el; setTimeout(() => el.remove(), 200); best.el = null; }
       if (d <= WIN_PERFECT) {
         score += 1; combo++;
-        judge('ИДЕАЛЬНО!', 'perfect');
+        flashRec(lane, 'perfect');
         music.fx(880, 1320, 0.08, 'triangle', 0.05);
-        if (Math.random() < 0.35) tipFish();
-        if (Math.random() < 0.25) bubble(crowd[Math.floor(Math.random() * 3)], BUBBLE_HIT[Math.floor(Math.random() * BUBBLE_HIT.length)]);
-        if (combo > 0 && combo % 10 === 0) caption(HIT_LINES[Math.floor(Math.random() * HIT_LINES.length)]);
-        doMove(lane, true);
+        if (Math.random() < 0.3) tipFish();
       } else if (d <= WIN_GOOD) {
         score += 0.6; combo++;
-        judge('НОРМ', 'good');
-        doMove(lane, true);
+        flashRec(lane, 'good');
       } else {
-        miss();
+        miss(lane);
         return;
       }
+      doMove(lane, true);
       maxCombo = Math.max(maxCombo, combo);
-      if (combo >= 3 && Math.random() < 0.3) hot();
       if (COMBO_SHOUTS[combo]) shout(COMBO_SHOUTS[combo]);
-      updateMeter();
+      else if (combo >= 3 && Math.random() < 0.22) say('🐧 ' + pick(HOT_LINES));
+      updateMeter(true);
     }
 
-    const pick = (a) => a[Math.floor(Math.random() * a.length)];
-    function hot() {
-      const free = crowd.filter((p) => p.bubT <= 0);
-      if (free.length) bubble(pick(free), pick(HOT_LINES));
-    }
     function shout(text) {
-      const sh = $('.d-shout');
-      sh.textContent = text;
-      sh.classList.remove('on');
-      void sh.offsetWidth;
-      sh.classList.add('on');
+      say(text, true);
       const st = $('.d-strobe');
       st.classList.remove('on');
       void st.offsetWidth;
       st.classList.add('on');
       music.fx(660, 1320, 0.25, 'square', 0.05);
-      bubble(crowd[0], pick(HOT_LINES));
-      bubble(crowd[1], pick(HOT_LINES));
     }
 
-    function miss() {
+    function miss(lane) {
       combo = 0;
-      judge('МИМО', 'miss');
+      flashRec(lane, 'miss');
       music.fx(200, 90, 0.2, 'sawtooth', 0.05);
       doMove(0, false);
       for (const p of crowd) p.greed = 1;
-      if (Math.random() < 0.5) bubble(crowd[Math.floor(Math.random() * 3)], BUBBLE_MISS[Math.floor(Math.random() * BUBBLE_MISS.length)]);
-      if (captionT <= 0 && Math.random() < 0.5) caption(MISS_LINES[Math.floor(Math.random() * MISS_LINES.length)]);
-      updateMeter();
+      if (Math.random() < 0.45) say('🐧 ' + pick(MISS_LINES));
+      updateMeter(false);
     }
 
     function tipFish() {
-      const p = crowd[Math.floor(Math.random() * crowd.length)];
+      const p = pick(crowd);
       const f = makeFish();
       f.position.set(p.root.position.x, 1.6, p.root.position.z);
       scene.add(f);
@@ -348,10 +320,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     wrap.querySelectorAll('.d-btn').forEach((b) => {
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); hit(Number(b.dataset.i)); });
     });
-    lanesEl.addEventListener('pointerdown', (e) => {
-      const lane = e.target.closest('.d-lane');
-      if (lane) { e.preventDefault(); hit(Number(lane.dataset.i)); }
-    });
     const onKey = (e) => {
       if (e.repeat) return;
       const i = LANES.findIndex((l) => l.codes.includes(e.code));
@@ -361,8 +329,10 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
 
     // ---------- цикл ----------
     let last = performance.now(), raf = 0, time = 0;
+    const pose = { ...POSES.idle };
     function frame(nowMs) {
       if (destroyed) return;
+      raf = requestAnimationFrame(frame);
       const dt = Math.min(0.05, (nowMs - last) / 1000);
       last = nowMs;
       time += dt;
@@ -379,10 +349,7 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
         if (now > 0.6) cnt.style.display = 'none';
       }
 
-      // стрелки
-      const laneH = lanesEl.clientHeight;
-      const targetY = laneH - 46;
-      const lanes = lanesEl.children;
+      // стрелки летят от края к кольцу
       for (const n of notes) {
         if (n.done) continue;
         const until = n.t - now;
@@ -392,10 +359,11 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
           n.el.className = 'd-note';
           n.el.style.setProperty('--c', LANES[n.lane].color);
           n.el.textContent = LANES[n.lane].key;
-          lanes[n.lane].appendChild(n.el);
+          field.appendChild(n.el);
         }
-        const y = targetY - (until / TRAVEL) * targetY;
-        n.el.style.transform = `translate(-50%, ${y - 24}px)`;
+        const k = until / TRAVEL; // 1 — у края, 0 — в кольце
+        const [sx, sy] = startPos(n.lane), [tx, ty] = recPos[n.lane];
+        n.el.style.transform = `translate(${tx + (sx - tx) * k}px, ${ty + (sy - ty) * k}px)`;
         if (until < -WIN_MISS) {
           n.done = true;
           judged++;
@@ -403,43 +371,56 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
           const el = n.el;
           setTimeout(() => el.remove(), 250);
           n.el = null;
-          miss();
+          miss(n.lane);
         }
       }
 
-      // анимация оленя
+      // ---------- олениха ----------
       const beat = now / beatLen;
-      spin += (spinTarget - spin) * Math.min(1, dt * 10);
-      orbit.rotation.y = spin;
-      let tilt = -1.15, lift = 0.55, roll = Math.sin(beat * Math.PI) * 0.15, yaw = Math.PI, bodyBob = 0;
-      deer.legs[0].rotation.x = -1.3 + Math.sin(beat * Math.PI * 2) * 0.2;
-      deer.legs[1].rotation.x = -1.1 - Math.sin(beat * Math.PI * 2) * 0.2;
-      deer.legs[2].rotation.x = deer.legs[3].rotation.x = 0.3;
+      const ph = beat * Math.PI;
+      spin += (spinTarget - spin) * Math.min(1, dt * 7);
+      orbit.rotation.y = spin + Math.sin(ph * 0.5) * 0.25;
+      let p = POSES.idle, s = 0;
       if (move) {
         move.t += dt;
-        const k = Math.min(1, move.t / move.dur), s = Math.sin(k * Math.PI);
-        if (move.type === 'climb') { lift += s * 1.6; tilt -= s * 1.8; }
-        if (move.type === 'twerk') { yaw = Math.PI + s * Math.PI; bodyBob = Math.sin(move.t * 60) * 0.12 * s; deer.tail.scale.setScalar(1 + s); }
-        if (move.type === 'spin') { roll += s * 0.6; }
-        if (move.type === 'slip') { tilt = -1.15 + s * 1.3; lift = 0.55 - s * 0.35; roll = s * 0.9; }
-        if (k >= 1) { move = null; deer.tail.scale.setScalar(1); }
-      }
-      deer.root.rotation.set(tilt, yaw, roll);
-      deer.root.position.set(0, lift + bodyBob, tilt < -2 ? 0.5 : 0);
-      deer.nose.material.emissiveIntensity = 1 + Math.sin(time * 10) * 0.6;
+        const k = Math.min(1, move.t / move.dur);
+        s = ease(k);
+        p = blendPose(POSES.idle, POSES[move.pose], s);
+        if (k >= 1) move = null;
+      } else p = blendPose(POSES.idle, POSES.idle, 0);
+      const calm = 1 - s;
+      // покачивание бёдрами и «волна» телом в такт — поверх любой позы
+      const sway = Math.sin(ph), wave = (o) => Math.sin(ph * 2 - o);
+      p.hips = [p.hips[0] + wave(0) * 0.12 * calm, p.hips[1] + sway * 0.35 * calm, p.hips[2] + sway * 0.22 * calm];
+      p.spine = [p.spine[0] - wave(0.8) * 0.14, p.spine[1] - sway * 0.2 * calm, p.spine[2] - sway * 0.16 * calm];
+      p.chest = [p.chest[0] - wave(1.6) * 0.12, p.chest[1], p.chest[2] - sway * 0.1 * calm];
+      p.neck = [p.neck[0] + wave(2.4) * 0.12, p.neck[1], p.neck[2]];
+      p.head = [p.head[0], p.head[1] + Math.sin(ph * 0.5) * 0.3 * calm, p.head[2] + sway * 0.15];
+      p.shL = [p.shL[0], p.shL[1], p.shL[2] + Math.sin(ph * 0.5) * 0.5 * calm]; // свободная рука гладит себя
+      p.thL = [p.thL[0] - Math.max(0, sway) * 0.3 * calm, p.thL[1], p.thL[2]];
+      p.knL = [p.knL[0] + Math.max(0, sway) * 0.5 * calm, p.knL[1], p.knL[2]];
+      if (move && move.twerk) p.hips = [p.hips[0] + Math.sin(move.t * 50) * 0.18 * s, p.hips[1], p.hips[2]];
+      applyPose(doe, p);
+      doe.J.hips.position.x = sway * 0.07 * calm;
+      doe.root.position.y = p.lift;
+      doe.root.rotation.z = p.flip;
+      doe.root.rotation.x = p.lean;
+      doe.root.rotation.y = -0.35 + Math.sin(ph * 0.5) * 0.2 * calm;
+      doe.nose.material.emissiveIntensity = 1 + Math.sin(time * 10) * 0.6;
+      // гирлянда-купальник мигает в такт
+      const bstep = Math.floor(beat * 2);
+      doe.bulbs.forEach((b, i) => b.material.color.setHex((bstep + i) % 3 === 0 ? 0x333333 : b.userData.c));
 
-      // публика: хлопают на сильную долю, на промах тянутся вилками
-      for (const p of crowd) {
+      // публика: хлопает на сильную долю, на промах тянется вилкой
+      for (const c of crowd) {
         const clap = Math.max(0, Math.cos(beat * Math.PI * 2)) ** 6;
-        p.greed = Math.max(0, p.greed - dt * 0.8);
-        p.flippers[0].rotation.z = -0.2 - clap * 0.9;
-        p.flippers[1].rotation.z = 0.2 + clap * 0.9 - p.greed * 0.4;
-        p.flippers[1].rotation.x = -p.greed * 1.6;
-        p.g.rotation.x = p.greed * 0.35;
-        p.g.position.y = Math.abs(Math.sin(beat * Math.PI)) * 0.08;
-        for (const e of p.eyes) e.scale.setScalar(1 + p.greed * 0.8);
-        p.bubT -= dt;
-        p.bub.classList.toggle('on', p.bubT > 0);
+        c.greed = Math.max(0, c.greed - dt * 0.8);
+        c.flippers[0].rotation.z = -0.2 - clap * 0.9;
+        c.flippers[1].rotation.z = 0.2 + clap * 0.9 - c.greed * 0.4;
+        c.flippers[1].rotation.x = -c.greed * 1.6;
+        c.g.rotation.x = c.greed * 0.35;
+        c.g.position.y = Math.abs(Math.sin(ph)) * 0.08;
+        for (const e of c.eyes) e.scale.setScalar(1 + c.greed * 0.8 + heat * 0.4);
       }
 
       // чаевые-рыбы
@@ -455,7 +436,7 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
         if (f.life <= 0) { scene.remove(f.m); tips.splice(i, 1); }
       }
 
-      // световое шоу: накал растёт с комбо
+      // световое шоу
       heat += (Math.min(1, combo / 15) - heat) * Math.min(1, dt * 3);
       const pulse = Math.max(0, Math.cos(beat * Math.PI * 2)) ** 4;
       const sp = 1 + heat * 2;
@@ -472,30 +453,23 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       top.intensity = 30 + pulse * 25 * heat;
       ball.rotation.y += dt * 1.5;
       neon.material.color.setHSL((time * 0.15) % 1, 1, 0.6);
-      bulbs.forEach((b, i) => (b.visible = (Math.floor(beat * 2) + i) % 3 !== 0));
-      captionT -= dt;
-      camera.position.x = Math.sin(time * 0.3) * 0.8;
-      camera.lookAt(0, 1.7, 0);
+      bulbs.forEach((b, i) => (b.visible = (bstep + i) % 3 !== 0));
+      sayT -= dt;
+
+      // камера смотрит на олениху; на смелых приёмах чуть наезжает
+      const zoom = move && move.pose === 'invert' ? 0.6 : 0;
+      const dist = (W < H ? 4.9 : 4.6) + zoom - heat * 0.4;
+      camera.position.set(FOCUS.x + Math.sin(time * 0.35) * 0.6, FOCUS.y + 0.3, dist);
+      camera.lookAt(FOCUS);
 
       renderer.render(scene, camera);
-
-      // пузыри над пингвинами
-      const w = root.clientWidth, h = root.clientHeight, v = new THREE.Vector3();
-      for (const p of crowd) {
-        v.set(p.root.position.x, 2.6, p.root.position.z).project(camera);
-        const bw = p.bub.offsetWidth || 60;
-        const bx = Math.max(bw / 2 + 4, Math.min(w - bw / 2 - 4, (v.x * 0.5 + 0.5) * w));
-        const by = Math.max(150, (-v.y * 0.5 + 0.5) * h);
-        p.bub.style.transform = `translate(${bx}px, ${by}px) translate(-50%, -100%)`;
-      }
-
       if (!finished && now > song.duration - 0.2 && notes.every((n) => n.done)) finish();
-      raf = requestAnimationFrame(frame);
     }
     raf = requestAnimationFrame(frame);
 
     function finish() {
       finished = true;
+      wrap.classList.add('done');
       music.stop();
       const pct = total ? score / total : 0;
       const pass = pct >= PASS;
@@ -503,15 +477,14 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
       const m = document.createElement('div');
       m.className = 'g-modal';
       m.innerHTML = pass
-        ? `<div class="g-card"><div class="g-emoji">${great ? '😈🐧🔥' : '👏🐧👏'}</div><h2>${great ? 'Пингвины аплодируют стоя!' : 'Еле-еле, но сойдёт'}</h2>
-           <p>${Math.round(pct * 100)}% · лучшее комбо ×${maxCombo}</p>
-           <p class="d-verdict">${great ? pick(GREAT_ENDINGS) : 'Пингвины решили, что ты пока слишком тощий для ужина. Иди откормись в бою.'}</p>
-           <p>Рудольф возвращается в бой с <b>50% здоровья</b>.</p>
-           <button class="g-btn d-ok">В бой! 🏏</button></div>`
-        : `<div class="g-card"><div class="g-emoji">🍴🐧🍴</div><h2>Публика не впечатлена</h2>
-           <p>${Math.round(pct * 100)}% из нужных ${Math.round(PASS * 100)}%. Пингвины уже ищут рецепт «Оленина по-новогоднему».</p>
-           <button class="g-btn d-again">Станцевать ещё раз 💃</button>
-           <button class="g-btn ghost d-quit">Сдаться и уйти</button></div>`;
+        ? `<div class="g-card"><div class="g-emoji">${great ? '😈🐧🔥' : '👏🐧👏'}</div><h2>${great ? 'Пингвины аплодируют стоя' : 'Еле-еле, но сойдёт'}</h2>
+           <p class="d-verdict">${great ? pick(GREAT_ENDINGS) : 'Пока слишком тощая для ужина.'}</p>
+           <p>${Math.round(pct * 100)}% · комбо ×${maxCombo} · <b>+50% HP</b></p>
+           <button class="g-btn d-ok">В бой!</button></div>`
+        : `<div class="g-card"><div class="g-emoji">🍴🐧🍴</div><h2>Пингвины ищут рецепт оленины</h2>
+           <p>${Math.round(pct * 100)}% из ${Math.round(PASS * 100)}%</p>
+           <button class="g-btn d-again">Ещё раз 💃</button>
+           <button class="g-btn ghost d-quit">Сдаться</button></div>`;
       wrap.appendChild(m);
       if (pass) { music.fx(523, 523, 0.3, 'triangle', 0.1); music.fx(784, 784, 0.4, 'triangle', 0.1, 0.15); }
       const done = (result) => { destroy(); resolve(result); };
@@ -532,6 +505,6 @@ export function runDance({ root, renderer, music, attempt = 1 }) {
     }
 
     // для автотестов
-    window.__dance = { hit, notes, songTime, get score() { return score; }, total, finish: () => { notes.forEach((n) => (n.done = true)); } };
+    window.__dance = { hit, notes, songTime, get score() { return score; }, total, finish: () => { notes.forEach((n) => (n.done = true)); }, pose: (name) => { lockPose = true; move = { pose: name, t: 30, dur: 99, twerk: name === "drop" }; } };
   });
 }

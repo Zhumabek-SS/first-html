@@ -45,17 +45,19 @@ export function startGame(root, opts) {
     </div>
     <div class="g-hint">Подбеги к любому пингвину и бей битой!</div>
     <div class="g-joy"><div class="g-joy-base"><div class="g-joy-knob"></div></div></div>
-    <button class="g-attack" aria-label="Удар">🏏</button>
+    <button class="g-attack" aria-label="Удар битой"><svg class="g-bat" viewBox="0 0 64 64" aria-hidden="true"><g transform="rotate(40 32 32)"><path d="M26 9 Q26 2 32 2 Q38 2 38 9 L34.6 43 L34.6 55 L29.4 55 L29.4 43 Z" fill="#e3a868" stroke="#5a3214" stroke-width="2.2" stroke-linejoin="round"/><path d="M29 8 Q29.5 5 32 4.5" stroke="#fff6e0" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7"/><rect x="29.4" y="45" width="5.2" height="10" fill="#222"/><ellipse cx="32" cy="57.5" rx="5.6" ry="2.6" fill="#e3a868" stroke="#5a3214" stroke-width="2"/></g></svg></button>
+    <button class="g-dash" aria-label="Рывок">💨</button>
+    <div class="g-cine"><i></i><i></i><div class="g-cine-cap"></div></div>
     <div class="g-flash"></div>
     <div class="g-slap">🐟 Шлёп!</div>
     <div class="g-modal g-intro">
       <div class="g-card">
-        <div class="g-emoji">🦌🏏🐧</div>
+        <div class="g-emoji">🦌⚾🐧</div>
         <h2>Ты — олень Рудольф</h2>
         <p>На арене 3 пингвина, под каждым спрятано имя. Выбери любого и завали его битой. Под поверженным окажется тот, кому ты даришь подарок.</p>
         <p class="g-small">⚠️ Пингвины кидаются рыбой, и теперь <b>это больно</b>. Раненые звереют: бегают быстрее и кидают по три рыбы сразу. Иногда уворачиваются.</p>
         <p class="g-small">Если Рудольф падёт, придётся станцевать на шесте перед голодной публикой 💃</p>
-        <p class="g-small">Джойстик под левым пальцем, удар справа. На компьютере: WASD + пробел.</p>
+        <p class="g-small">Джойстик под левым пальцем, справа удар битой и 💨 рывок: во время рывка рыба не попадает. На компьютере: WASD, пробел и Shift.</p>
         <button class="g-btn g-go">Погнали! 🎄</button>
       </div>
     </div>
@@ -180,7 +182,7 @@ export function startGame(root, opts) {
   deer.g.updateMatrix();
   deer.root.add(deer.bat);
   deer.bat.position.copy(new THREE.Vector3(0.45, 1.2, 0.35).applyMatrix4(deer.g.matrix));
-  const player = { vx: 0, vz: 0, kx: 0, kz: 0, yaw: Math.PI, stun: 0, swing: 0, cd: 0, hitDone: true, run: 0, hp: DEER_HP, inv: 0, hurt: 0 };
+  const player = { vx: 0, vz: 0, kx: 0, kz: 0, yaw: Math.PI, stun: 0, swing: 0, cd: 0, hitDone: true, run: 0, hp: DEER_HP, inv: 0, hurt: 0, dashCd: 0, dashT: 0 };
 
   // ---------- пингвины ----------
   const labels = $('.g-labels');
@@ -227,7 +229,7 @@ export function startGame(root, opts) {
   let joyId = null, jx0 = 0, jy0 = 0;
   const JR = 50;
   function joyDown(e) {
-    if (joyId !== null || state.mode !== 'play' || e.target.closest('.g-attack, .g-pill, .g-modal')) return;
+    if (joyId !== null || state.mode !== 'play' || e.target.closest('.g-attack, .g-dash, .g-pill, .g-modal')) return;
     if (e.clientX > window.innerWidth * 0.62 && e.clientY > window.innerHeight * 0.55) return;
     music.init();
     joyId = e.pointerId;
@@ -262,11 +264,14 @@ export function startGame(root, opts) {
   atk.addEventListener('pointerdown', (e) => { e.preventDefault(); attack(); atk.classList.add('down'); });
   atk.addEventListener('pointerup', () => atk.classList.remove('down'));
   atk.addEventListener('pointerleave', () => atk.classList.remove('down'));
+  const dashBtn = $('.g-dash');
+  dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); dash(); });
   const onKey = (e) => {
     if (state.mode === 'dance') return;
     const down = e.type === 'keydown';
     input.keys[e.code] = down;
     if (down && (e.code === 'Space' || e.code === 'KeyJ')) { e.preventDefault(); attack(); }
+    if (down && !e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK')) { e.preventDefault(); dash(); }
   };
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', onKey);
@@ -366,6 +371,29 @@ export function startGame(root, opts) {
     }
   }
 
+  // рывок: короткий бросок в сторону, ~0.35 с рыба не попадает
+  function dash() {
+    music.init();
+    if (state.mode !== 'play' || player.stun > 0 || player.dashCd > 0) return;
+    let dx = input.x, dz = input.z;
+    const k = input.keys;
+    if (k.KeyA || k.ArrowLeft) dx -= 1;
+    if (k.KeyD || k.ArrowRight) dx += 1;
+    if (k.KeyW || k.ArrowUp) dz -= 1;
+    if (k.KeyS || k.ArrowDown) dz += 1;
+    let l = Math.hypot(dx, dz);
+    if (l < 0.2) { dx = Math.sin(player.yaw); dz = Math.cos(player.yaw); l = 1; }
+    player.kx = (dx / l) * 17;
+    player.kz = (dz / l) * 17;
+    player.inv = Math.max(player.inv, 0.38);
+    player.dashT = 0.38;
+    player.dashCd = 1.2;
+    dashBtn.classList.add('cd');
+    setTimeout(() => dashBtn.classList.remove('cd'), 1200);
+    music.fx(300, 1200, 0.18, 'sine', 0.06);
+    puff(deer.root.position.x, 0.3, deer.root.position.z, 0xffffff, 10, 3);
+  }
+
   function floatText(p, text, ms = 900) {
     const el = document.createElement('div');
     el.className = 'g-float' + (ms > 900 ? ' long' : '');
@@ -383,8 +411,16 @@ export function startGame(root, opts) {
     setTimeout(() => b.remove(), ms);
   }
 
-  // ---------- засада: пингвины достают автоматы ----------
-  const AMBUSH_LINES = ['Сюрприз, рогатый!', 'Плохой олень.', 'С Новым годом 🙂', 'Это за Колю!', 'Улыбнись, тебя снимают'];
+  // ---------- засада: пингвины достают автоматы (кино-сцена) ----------
+  const AMBUSH_LINES = ['Сюрприз, рогатый!', 'Плохой олень.', 'С Новым годом 🙂', 'Это за Колю!', 'Улыбнись 📸'];
+  const CLOSE = 1.5; // сек. крупного плана на каждого стрелка
+  const cine = $('.g-cine'), cineCap = $('.g-cine-cap');
+  function caption(text, cls = '') {
+    cineCap.textContent = text;
+    cineCap.className = 'g-cine-cap';
+    void cineCap.offsetWidth;
+    cineCap.className = 'g-cine-cap on ' + cls;
+  }
   function startAmbush(victim) {
     state.mode = 'ambush';
     state.ambushT = 0;
@@ -395,36 +431,62 @@ export function startGame(root, opts) {
     for (const f of fishes) scene.remove(f.m);
     fishes.length = 0;
     input.x = input.z = 0;
+    joyId = null;
+    joy.classList.remove('on');
+    root.classList.add('cine');
+    cine.classList.add('on');
+    const dpos = deer.root.position;
     const shooters = peng.filter((q) => q !== victim && !q.dead);
+    state.shooters = shooters;
     shooters.forEach((q, i) => {
+      // встают лицом к оленю, автомат пока за спиной
+      const dx = dpos.x - q.root.position.x, dz = dpos.z - q.root.position.z;
+      q.yaw = q.root.rotation.y = Math.atan2(dx, dz);
+      q.g.rotation.set(0, 0, 0);
+      q.g.position.set(0, 0, 0);
       q.gun = makeAK();
-      q.gun.position.set(0.05, 1.0, 0.45);
-      q.gun.scale.setScalar(0.01);
+      q.gun.scale.setScalar(1.6);
       q.g.add(q.gun);
-      q.fireT = 0.3 + i * 0.05;
-      setTimeout(() => !destroyed && floatText(q, AMBUSH_LINES[Math.floor(Math.random() * AMBUSH_LINES.length)], 1800), 250 + i * 350);
+      q.drawAt = i * CLOSE + 0.35;
+      q.cocked = false;
+      q.fireT = i * 0.04;
     });
+    state.fireAt = shooters.length * CLOSE + 1.1; // после крупного плана оленя
+    state.deerFaceAt = shooters.length * CLOSE;
     floatText(victim, 'Ребята, давайте!', 1500);
-    banner('🐧 У ПИНГВИНОВ АВТОМАТЫ?!');
-    music.bang(0.05, 0.4, 3200);
-    music.bang(0.05, 0.4, 2600, 0.18);
+    caption('');
+    music.fx(220, 55, 1.0, 'sawtooth', 0.07);
     buzz([30, 60, 30]);
   }
 
+  // кинокамера: крупный план стрелков → лицо оленя → общий план и огонь
+  const camTmp = new THREE.Vector3(), lookTmp = new THREE.Vector3();
   function updateAmbush(rdt) {
+    if (state.mode !== 'ambush' && !tracers.length) return;
     state.ambushT += rdt;
     const T = state.ambushT;
-    state.timeScale = T < 1 ? 0.3 : 1;
     const dpos = deer.root.position;
-    for (const q of peng) {
+    const firing = state.mode === 'ambush' && T >= state.fireAt;
+    const slow = firing && T - state.fireAt < 0.7 ? 0.35 : 1;
+    const sh = state.shooters || [];
+    for (const q of sh) {
       if (!q.gun) continue;
-      q.gun.scale.setScalar(Math.min(1.6, q.gun.scale.x + rdt * 4));
-      const dx = dpos.x - q.root.position.x, dz = dpos.z - q.root.position.z;
-      q.root.rotation.y = lerpAngle(q.root.rotation.y, Math.atan2(dx, dz), Math.min(1, rdt * 8));
-      q.flippers.forEach((f) => (f.rotation.x = -1.3));
+      // достаёт из-за спины: дуга сзади → вбок → вперёд
+      const k = clamp((T - q.drawAt) / 0.5, 0, 1), e = 1 - Math.pow(1 - k, 3);
+      q.gun.rotation.set(0, Math.PI * (1 - e), 0);
+      q.gun.position.set(0.05 + Math.sin(e * Math.PI) * 0.7, 1.0 + Math.sin(e * Math.PI) * 0.25, -0.55 + e * 1.0);
+      q.flippers.forEach((f) => (f.rotation.x = -1.3 * e));
+      if (k >= 1 && !q.cocked && state.mode === 'ambush') {
+        q.cocked = true;
+        music.bang(0.03, 0.45, 3200); // клац
+        music.bang(0.05, 0.45, 1800, 0.14); // клац-клац
+        state.shake = 0.12;
+        caption(sh.indexOf(q) === 0 ? 'АК-47' : 'АК-47 ×2', 'ak');
+        floatText(q, AMBUSH_LINES[Math.floor(Math.random() * AMBUSH_LINES.length)], 1300);
+      }
       q.gun.userData.flash.visible = false;
-      if (T > 1 && state.mode === 'ambush') {
-        q.fireT -= rdt;
+      if (firing) {
+        q.fireT -= rdt * slow;
         if (q.fireT <= 0) {
           q.fireT = 0.075;
           const fl = q.gun.userData.flash;
@@ -442,9 +504,14 @@ export function startGame(root, opts) {
         } else q.g.position.z *= 0.7;
       }
     }
+    if (firing && !state.fireStarted) {
+      state.fireStarted = true;
+      caption('');
+      banner('🐧 ОГОНЬ!', 1400);
+    }
     for (let i = tracers.length - 1; i >= 0; i--) {
       const tr = tracers[i];
-      tr.m.position.addScaledVector(tr.dir, 45 * rdt);
+      tr.m.position.addScaledVector(tr.dir, 45 * rdt * slow);
       if (tr.m.position.distanceTo(tr.to) < 0.8 || tr.m.position.y < 0) {
         scene.remove(tr.m);
         tracers.splice(i, 1);
@@ -458,6 +525,43 @@ export function startGame(root, opts) {
         }
       }
     }
+    if (state.mode !== 'ambush') return;
+
+    // камера
+    const ci = Math.floor(T / CLOSE);
+    if (T < state.deerFaceAt && sh[ci]) {
+      // крупный план стрелка: лицо + автомат
+      const q = sh[ci], qp = q.root.position, y = q.yaw;
+      const fx = Math.sin(y), fz = Math.cos(y), rx = Math.cos(y), rz = -Math.sin(y);
+      // сбоку-спереди, чтобы был виден профиль автомата: рожок, приклад, ствол
+      const dolly = 1 - ((T % CLOSE) / CLOSE) * 0.15;
+      camTmp.set(qp.x + (fx * 2.3 + rx * 2.0) * dolly, 1.55, qp.z + (fz * 2.3 + rz * 2.0) * dolly);
+      lookTmp.set(qp.x + fx * 0.3 + rx * 0.1, 1.2, qp.z + fz * 0.3 + rz * 0.1);
+      camera.position.copy(camTmp);
+      camera.lookAt(lookTmp);
+    } else if (T < state.fireAt) {
+      // лицо оленя 😳
+      if (!state.faceShown) { state.faceShown = true; caption('😳', 'face'); music.fx(900, 300, 0.4, 'sine', 0.06); }
+      // камера туда, куда смотрит морда (по направлению голова → нос)
+      const head = deer.head.getWorldPosition(lookTmp);
+      const dir = deer.nose.getWorldPosition(camTmp).sub(head).normalize();
+      camera.position.copy(head).addScaledVector(dir, 2.1);
+      camera.position.y = Math.max(camera.position.y, head.y + 0.3);
+      camera.lookAt(head);
+      deer.g.rotation.z = Math.sin(T * 40) * 0.03;
+    } else {
+      // общий план: видно и оленя, и стрелков
+      let cx = dpos.x, cz = dpos.z;
+      for (const q of sh) { cx += q.root.position.x; cz += q.root.position.z; }
+      cx /= sh.length + 1; cz /= sh.length + 1;
+      camTmp.set(cx, 14, cz + 12);
+      if (!state.wideStarted) { state.wideStarted = true; camPos.copy(camera.position); }
+      camPos.lerp(camTmp, Math.min(1, rdt * 3));
+      camera.position.copy(camPos);
+      if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.6));
+      camera.lookAt(cx, 0.8, cz - 1);
+    }
+    camPos.copy(camera.position);
   }
 
   function strike() {
@@ -486,7 +590,7 @@ export function startGame(root, opts) {
           for (const e of p.eyes) e.material.emissive.setHex(0xff0000);
           sfx.rage();
         }
-        if (!state.ambushDone && p.hp <= 2) { startAmbush(p); return; }
+        if (!state.ambushDone && p.hp <= 1) { startAmbush(p); return; }
         if (p.hp <= 0) kill(p);
       }
     }
@@ -532,6 +636,9 @@ export function startGame(root, opts) {
     state.deaths++;
     state.ambushDone = true;
     state.timeScale = 1;
+    root.classList.remove('cine');
+    cine.classList.remove('on');
+    caption('');
     for (const tr of tracers) scene.remove(tr.m);
     tracers.length = 0;
     for (const q of peng) if (q.gun) q.gun.userData.flash.visible = false;
@@ -676,14 +783,16 @@ export function startGame(root, opts) {
       deer.legs[1].rotation.x = UP - 0.7 + sw * 0.5;
       deer.g.rotation.x = -UP + (moving ? 0.15 : Math.sin(t * 2) * 0.03);
       deer.g.position.set(basePos.x, basePos.y + (moving ? Math.abs(Math.sin(player.run)) * 0.14 : 0), basePos.z);
-      const shot = state.mode === 'ambush' && state.ambushT > 1;
+      const shot = state.mode === 'ambush' && state.ambushT > state.fireAt;
       deer.g.rotation.z = player.stun > 0 || shot ? Math.sin(t * 45) * (shot ? 0.3 : 0.15) : Math.sin(player.run * 0.5) * 0.06;
       deer.bat.visible = true;
     }
     deer.nose.material.emissiveIntensity = 0.9 + Math.sin(t * 6) * 0.4;
     player.inv -= dt;
+    player.dashCd -= dt;
+    player.dashT -= dt;
     player.hurt -= dt;
-    const blink = player.inv > 0 && player.hurt <= 0 && Math.floor(t * 12) % 2 === 0;
+    const blink = player.inv > 0 && player.hurt <= 0 && player.dashT <= 0 && Math.floor(t * 12) % 2 === 0;
     deer.g.visible = !blink || state.mode !== 'play';
     for (const m of deer.mats) m.emissive.setHex(player.hurt > 0 ? 0xff2222 : 0x000000);
 
@@ -772,8 +881,9 @@ export function startGame(root, opts) {
         p.throwT -= dt;
         if (p.throwT <= 0 && d < 14 && d > 2.2 && player.inv <= 0) {
           p.throwAnim = 0.45;
-          p.volley = p.rage ? 3 : Math.random() < 0.15 ? 2 : 1;
-          p.throwT = p.rage ? rand(1.4, 2.4) : rand(1.8, 3.2);
+          const calm = state.deaths > 0; // после воскрешения рыбы летят реже
+          p.volley = p.rage ? (calm ? 2 : 3) : Math.random() < 0.15 ? 2 : 1;
+          p.throwT = (p.rage ? rand(1.4, 2.4) : rand(1.8, 3.2)) * (calm ? 1.6 : 1);
         }
         if (p.throwAnim > 0) {
           const before = p.throwAnim;
@@ -862,18 +972,15 @@ export function startGame(root, opts) {
     const dead = state.mode === 'dead';
     const amb = state.mode === 'ambush';
     // в засаде камера отъезжает, чтобы были видны стрелки
-    let cx = pos.x, cz = pos.z;
-    if (amb) {
-      const sh = peng.filter((q) => q.gun);
-      for (const q of sh) { cx += q.root.position.x; cz += q.root.position.z; }
-      cx /= sh.length + 1; cz /= sh.length + 1;
-    }
-    const want = tmp.set(cx, pos.y + (dead ? 6 : amb ? 19 : 12), cz + (dead ? 6 : amb ? 15 : 11));
-    camPos.lerp(want, Math.min(1, (amb ? 0.05 / Math.max(dt, 0.001) : 1) * dt * (dead ? 2 : 5)));
-    camera.position.copy(camPos);
+    const cx = pos.x, cz = pos.z;
     state.shake = Math.max(0, state.shake - dt);
-    if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.6));
-    camera.lookAt(amb ? cx : pos.x, 0.8, (amb ? cz : pos.z) - 1);
+    if (!amb) {
+      const want = tmp.set(cx, pos.y + (dead ? 6 : 12), cz + (dead ? 6 : 11));
+      camPos.lerp(want, Math.min(1, dt * (dead ? 2 : 5)));
+      camera.position.copy(camPos);
+      if (state.shake > 0) camera.position.add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(state.shake * 0.6));
+      camera.lookAt(pos.x, 0.8, pos.z - 1);
+    }
     sun.position.set(pos.x + 8, 16, pos.z + 6);
     sun.target.position.set(pos.x, 0, pos.z);
     sun.target.updateMatrixWorld();
@@ -910,9 +1017,8 @@ export function startGame(root, opts) {
     raf = requestAnimationFrame(frame);
     if (state.mode !== 'dance') {
       try {
-        if (state.mode === 'ambush' || tracers.length) updateAmbush(dt);
-        if (state.mode !== 'ambush') state.timeScale = 1;
-        update(dt * state.timeScale);
+        update(dt);
+        updateAmbush(dt);
       } catch (e) { console.error(e); }
       renderer.render(scene, camera);
       placeLabels();
@@ -936,7 +1042,7 @@ export function startGame(root, opts) {
     scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     renderer.dispose();
     root.innerHTML = '';
-    root.classList.remove('low', 'dancing');
+    root.classList.remove('low', 'dancing', 'cine');
     delete window.__game;
   }
 
