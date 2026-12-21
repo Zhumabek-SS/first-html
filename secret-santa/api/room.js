@@ -3,7 +3,7 @@ const { getStore, MAX } = require('../lib/store');
 
 const ROOM_RE = /^[a-z0-9-]{1,32}$/;
 const ID_RE = /^[A-Za-z0-9-]{16,64}$/;
-const NAME_RE = /^[А-ЯЁA-Z][А-ЯЁA-Z-]{1,15}$/;
+const NAME_RE = /^[\p{L}][\p{L}\p{N} .'-]{1,19}$/u;
 
 function send(res, code, data) {
   res.statusCode = code;
@@ -37,8 +37,8 @@ function derange(ids) {
 function parsePlayers(raw) {
   return Object.entries(raw)
     .map(([id, v]) => {
-      const i = v.indexOf('|');
-      return { id, t: Number(v.slice(0, i)), name: v.slice(i + 1) };
+      const [t, , name] = v.split('|');
+      return { id, t: Number(t), name };
     })
     .sort((a, b) => a.t - b.t);
 }
@@ -93,9 +93,10 @@ module.exports = async function handler(req, res) {
 
     const action = body.action;
     if (action === 'join') {
-      const name = String(body.name || '').toUpperCase();
+      const name = String(body.name || '').replace(/\s+/g, ' ').trim();
       if (!NAME_RE.test(name)) return send(res, 400, { error: 'NAME' });
-      const r = await store.join(room, id, `${Date.now()}|${name}`, name);
+      const norm = name.toLocaleUpperCase('ru').replace(/Ё/g, 'Е');
+      const r = await store.join(room, id, `${Date.now()}|${norm}|${name}`, norm);
       if (r !== 'OK') return send(res, 409, { error: r });
       return send(res, 200, view(room, await load(store, room), id, store));
     }

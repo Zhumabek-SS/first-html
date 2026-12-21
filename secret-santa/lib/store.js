@@ -12,7 +12,7 @@ if redis.call('EXISTS', KEYS[2]) == 1 then
 end
 local all = redis.call('HGETALL', KEYS[1])
 for i = 1, #all, 2 do
-  local nm = string.match(all[i + 1], '|(.*)$')
+  local nm = string.match(all[i + 1], '^[^|]*|([^|]*)|')
   if all[i] ~= ARGV[1] and nm == ARGV[3] then return 'TAKEN' end
 end
 if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[4]) then
@@ -105,7 +105,7 @@ function memoryStore() {
       const r = get(room);
       if (r.draw) return r.players[id] ? 'OK' : 'DRAWN';
       for (const [pid, v] of Object.entries(r.players)) {
-        if (pid !== id && v.split('|').slice(1).join('|') === name) return 'TAKEN';
+        if (pid !== id && v.split('|')[1] === name) return 'TAKEN';
       }
       if (!r.players[id] && Object.keys(r.players).length >= MAX) return 'FULL';
       r.players[id] = value;

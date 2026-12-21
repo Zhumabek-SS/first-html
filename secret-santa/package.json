@@ -2,11 +2,16 @@
   "name": "secret-santa",
   "private": true,
   "version": "1.0.0",
-  "description": "Тайный Санта на 4 игрока с мини-играми на рогатке",
+  "description": "Тайный Санта на 4 игрока: регистрация по имени и 3D мини-игра",
   "scripts": {
-    "dev": "node dev-server.js"
+    "dev": "node dev-server.js",
+    "bundle": "esbuild src/game3d.js --bundle --minify --format=esm --target=es2020 --outfile=game3d.bundle.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.188.0"
   }
 }
