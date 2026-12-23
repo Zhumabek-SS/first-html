@@ -122,7 +122,7 @@ async function chatCtx(store, room, s, id, rawId) {
   const kidName = unseal(rawId, box);
   let [oBox, iBox] = await store.getMany(room, [CK.o(dk, id), CK.i(dk, id)]);
   if (!oBox) {
-    const kid = s.players.find((p) => p.norm === normName(kidName) && p.id !== id);
+    const kid = matchName(s.players.filter((p) => p.id !== id), kidName);
     if (!kid) return { err: 'NOKID' };
     const payload = JSON.stringify({ t: crypto.randomBytes(12).toString('hex'), k: crypto.randomBytes(32).toString('base64'), h: kid.id });
     oBox = await store.createThread(room, CK.o(dk, id), CK.i(dk, kid.id), seal(me.pub, payload), seal(kid.pub, JSON.stringify({ ...JSON.parse(payload), h: undefined })));
@@ -165,6 +165,23 @@ function parsePlayers(raw) {
     .sort((a, b) => a.t - b.t);
 }
 
+// Сравнение имён без разницы латиница/кириллица и с прощением опечаток:
+// Adilet = Адилет, «Адик» → Адилет (если общее начало из 3+ букв есть только у одного игрока).
+const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+  п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  ә: 'a', ғ: 'g', қ: 'k', ң: 'n', ө: 'o', ұ: 'u', ү: 'u', һ: 'h', і: 'i' };
+const latin = (n) => String(n).toLowerCase().split(' ')[0].split('').map((c) => (c in TR ? TR[c] : c)).join('')
+  .replace(/[^a-z]/g, '').replace(/kh/g, 'h').replace(/y/g, 'i').replace(/j/g, 'zh').replace(/w/g, 'v').replace(/q/g, 'k').replace(/x/g, 'ks');
+function matchName(cands, target) {
+  const t = latin(target);
+  if (!t) return null;
+  const exact = cands.filter((p) => latin(p.name) === t);
+  if (exact.length === 1) return exact[0];
+  const pre = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
+  const scored = cands.map((p) => ({ p, n: pre(latin(p.name), t) })).sort((a, b) => b.n - a.n);
+  if (scored.length && scored[0].n >= 3 && (scored.length < 2 || scored[1].n < scored[0].n)) return scored[0].p;
+  return null;
+}
 const normName = (n) => String(n).replace(/\s+/g, ' ').trim().toLocaleUpperCase('ru').replace(/Ё/g, 'Е');
 const isRestore = (s) => s.mode === 'restore';
 const restoreFull = (s) => isRestore(s) && s.players.length === MAX && s.players.every((p) => p.tb);
@@ -175,7 +192,7 @@ const isPending = (s, id) => !s.draw && restoreFull(s) && s.players.some((p) => 
 // Для «X»: у остальных уже есть треды чата (ящик «in» создаётся у каждого, кого кто-то жарит),
 // значит, единственный игрок без такого ящика — тот, кого никто не жарит, то есть цель «X».
 // Результат сразу шифруется ключом этого игрока; открыть его можно только с его телефона.
-async function myBox(store, room, s, id) {
+async function myBox(store, room, s, id, info = {}) {
   if (s.draw) return s.draw[id] || null;
   if (!restoreFull(s)) return null;
   const me = s.players.find((p) => p.id === id);
@@ -187,7 +204,9 @@ async function myBox(store, room, s, id) {
   const others = s.players.filter((p) => p.id !== id);
   if (others.some((p) => p.tb === UNKNOWN)) return null; // двое не знают — вычислить нельзя
   const r = await store.getMany(room, [...others.map((o) => CK.o(dk, o.id)), ...others.map((o) => CK.i(dk, o.id))]);
-  if (others.some((o, i) => !r[i])) return null; // кто-то из остальных ещё не заходил после восстановления
+  info.ready = others.filter((o, i) => r[i]).length;
+  info.total = others.length;
+  if (info.ready < others.length) return null; // кто-то из остальных ещё не заходил после восстановления
   const free = others.filter((o, i) => !r[others.length + i]);
   if (free.length !== 1) return null;
   return store.setNX(room, CK.t(dk, id), seal(me.pub, free[0].name));
@@ -248,7 +267,10 @@ module.exports = async function handler(req, res) {
       const s = await load(store, room);
       const v = view(room, s, id, store);
       // счётчики сообщений для значков «новое»
-      if (isPending(s, id) && !s.revealed[id]) v.waitOthers = !(await myBox(store, room, s, id));
+      if (isPending(s, id) && !s.revealed[id]) {
+        const info = {};
+        if (!(await myBox(store, room, s, id, info))) v.waitOthers = { ready: info.ready || 0, total: info.total || MAX - 1 };
+      }
       const c = await chatCtx(store, room, s, id, rawId);
       if (c && c.err) v.chatErr = c.err;
       else if (c) {
@@ -274,7 +296,7 @@ module.exports = async function handler(req, res) {
         // восстановление прошлой игры: игрок сам вписывает, кого жарил (видел это на экране)
         const target = String(body.target || '').replace(/\s+/g, ' ').trim();
         if (!NAME_RE.test(target)) return send(res, 400, { error: 'TARGET' });
-        if (normName(target) === norm) return send(res, 400, { error: 'SELF' });
+        if (normName(target) === norm || latin(target) === latin(name)) return send(res, 400, { error: 'SELF' });
         const m = await store.setRestore(room);
         if (m !== 'OK') return send(res, 409, { error: m });
         tb = '|' + seal(pubOf(rawId), target);
@@ -298,7 +320,7 @@ module.exports = async function handler(req, res) {
       if (s.draw || isPending(s, id)) await store.reveal(room, id);
       s.revealed[id] = '1';
       const extra = {};
-      if (!s.draw && !isPending(s, id) && !s.players.some((p) => p.id !== id && p.norm === normName(target))) extra.targetBad = true;
+      if (!s.draw && !isPending(s, id) && !matchName(s.players.filter((p) => p.id !== id), target)) extra.targetBad = true;
       return send(res, 200, { ...view(room, s, id, store), target, ...extra });
     }
     if (action === 'find') {

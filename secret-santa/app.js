@@ -131,7 +131,7 @@ function render(s) {
 
   $('btnPlay').hidden = !(s.drawn && s.joined && !s.iRevealed);
   $('btnPlay').disabled = !!s.waitOthers;
-  if (s.waitOthers && s.joined) status = '⏳ Ждём, пока остальные трое откроют сайт по ссылке — после этого можно играть';
+  if (s.waitOthers && s.joined) status = `⏳ Чтобы сайт вычислил, кого ты жаришь, остальные должны открыть эту ссылку. Уже зашли: ${s.waitOthers.ready} из ${s.waitOthers.total}`;
   $('status').textContent = status;
   $('btnReplay').hidden = !(s.drawn && s.joined && s.iRevealed);
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
@@ -413,6 +413,8 @@ async function openGame(demo = false) {
       music.play('jingle');
       document.body.style.overflow = '';
       refresh();
+      // после игры показываем анонимный чат
+      setTimeout(() => { if (!$('chatCard').hidden) $('chatCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 1500);
     },
   });
 }
