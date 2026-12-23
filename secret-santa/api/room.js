@@ -72,6 +72,8 @@ function unseal(id, box) {
 // сообщения с пометкой «Тайный Санта», но ни имени, ни хеша санты ему не отдаётся.
 // Сообщения в базе — AES-GCM шифротекст ключом треда.
 const TEXT_MAX = 500;
+const PIN_RE = /^\d{4,8}$/;
+const pinKey = (pin, salt) => crypto.scryptSync(pin, salt, 32, { N: 16384, r: 8, p: 1 });
 const dkOf = (s) => crypto.createHash('sha256').update(drawKey(s)).digest('hex').slice(0, 12);
 const CK = {
   o: (dk, h) => `c:${dk}:o:${h}`, // ящик санты (ключ — хеш санты)
@@ -79,7 +81,8 @@ const CK = {
   m: (dk, t) => `c:${dk}:m:${t}`, // сообщения треда
   p: (dk, h) => `c:${dk}:p:${h}`, // письма подопечного, написанные до того, как санта зашёл
   r: (dk, t, role) => `c:${dk}:r:${t}:${role}`, // когда сторона треда последний раз открывала чат
-  t: (dk, h) => `c:${dk}:t:${h}`, // вычисленная цель игрока, который не проходил игру (зашифрована для него)
+  t: (dk, h) => `c:${dk}:t:${h}`,
+  b: (dk, h) => `c:${dk}:b:${h}`, // у игрока проблема с именем цели (NOKID / DUP) — чтобы подсказать, кто мешает // вычисленная цель игрока, который не проходил игру (зашифрована для него)
 };
 function enc(key, obj) {
   const iv = crypto.randomBytes(12);
@@ -124,10 +127,10 @@ async function chatCtx(store, room, s, id, rawId) {
   let [oBox, iBox] = await store.getMany(room, [CK.o(dk, id), CK.i(dk, id)]);
   if (!oBox) {
     const kid = matchName(s.players.filter((p) => p.id !== id), kidName);
-    if (!kid) return { err: 'NOKID' };
+    if (!kid) { await store.put(room, CK.b(dk, id), 'NOKID'); return { err: 'NOKID' }; }
     const payload = JSON.stringify({ t: crypto.randomBytes(12).toString('hex'), k: crypto.randomBytes(32).toString('base64'), h: kid.id });
     oBox = await store.createThread(room, CK.o(dk, id), CK.i(dk, kid.id), seal(me.pub, payload), seal(kid.pub, JSON.stringify({ ...JSON.parse(payload), h: undefined })));
-    if (oBox === 'DUP') return { err: 'DUP' }; // при восстановлении двое вписали одного и того же
+    if (oBox === 'DUP') { await store.put(room, CK.b(dk, id), 'DUP'); return { err: 'DUP' }; } // двое вписали одного и того же
   }
   const toKid = openThread(rawId, oBox);
   const fromSanta = iBox ? openThread(rawId, iBox) : null;
@@ -214,13 +217,17 @@ async function myBox(store, room, s, id, info = {}) {
   const [stored] = await store.getMany(room, [CK.t(dk, id)]);
   if (stored) return stored;
   const others = s.players.filter((p) => p.id !== id);
-  if (others.some((p) => p.tb === UNKNOWN)) return null; // двое не знают — вычислить нельзя
-  const r = await store.getMany(room, [...others.map((o) => CK.o(dk, o.id)), ...others.map((o) => CK.i(dk, o.id))]);
+  const n = others.length;
+  const r = await store.getMany(room, [...others.map((o) => CK.o(dk, o.id)), ...others.map((o) => CK.i(dk, o.id)), ...others.map((o) => CK.b(dk, o.id))]);
+  // что мешает (только имена игроков и причина — без пар «кто кого»)
+  info.total = n;
   info.ready = others.filter((o, i) => r[i]).length;
-  info.total = others.length;
-  if (info.ready < others.length) return null; // кто-то из остальных ещё не заходил после восстановления
-  const free = others.filter((o, i) => !r[others.length + i]);
-  if (free.length !== 1) return null;
+  info.unknown = others.filter((o) => o.tb === UNKNOWN).map((o) => o.name); // тоже отметили «не проходил»
+  info.bad = others.filter((o, i) => !r[i] && o.tb !== UNKNOWN && r[2 * n + i]).map((o) => o.name); // имя цели не найдено / дубль
+  info.away = others.filter((o, i) => !r[i] && o.tb !== UNKNOWN && !r[2 * n + i]).map((o) => o.name); // ещё не открывали сайт
+  if (info.unknown.length || info.ready < n) return null;
+  const free = others.filter((o, i) => !r[n + i]);
+  if (free.length !== 1) { info.mismatch = true; return null; }
   return store.setNX(room, CK.t(dk, id), seal(me.pub, free[0].name));
 }
 const drawKey = (s) => (s.draw ? JSON.stringify(s.draw) : 'r:' + s.players.map((p) => p.tb).join(','));
@@ -252,6 +259,7 @@ function view(room, s, id, store) {
     drawn: !!s.draw || restoreFull(s),
     iRevealed: !!(me && (s.revealed[id] || (restoreFull(s) && !isPending(s, id)))),
     ...(isRestore(s) ? { restore: true } : {}),
+    ...(me && s.pins ? { hasPin: !!s.pins[id] } : {}),
   };
 }
 
@@ -277,11 +285,12 @@ module.exports = async function handler(req, res) {
 
     if (req.method === 'GET') {
       const s = await load(store, room);
+      if (s.players.some((p) => p.id === id)) s.pins = { [id]: !!(await store.getMany(room, ['k:' + id]))[0] };
       const v = view(room, s, id, store);
       // счётчики сообщений для значков «новое»
       if (isPending(s, id) && !s.revealed[id]) {
         const info = {};
-        if (!(await myBox(store, room, s, id, info))) v.waitOthers = { ready: info.ready || 0, total: info.total || MAX - 1 };
+        if (!(await myBox(store, room, s, id, info))) v.waitOthers = { ready: 0, total: MAX - 1, ...info };
       }
       const c = await chatCtx(store, room, s, id, rawId);
       if (c && c.err) v.chatErr = c.err;
@@ -334,6 +343,36 @@ module.exports = async function handler(req, res) {
       const extra = {};
       if (!s.draw && !isPending(s, id) && !matchName(s.players.filter((p) => p.id !== id), target)) extra.targetBad = true;
       return send(res, 200, { ...view(room, s, id, store), target, ...extra });
+    }
+    // ---------- вход с любого устройства: имя + PIN ----------
+    // Ключ устройства игрока хранится зашифрованным ключом из его PIN (scrypt). Проверка — только на
+    // сервере, после 5 неверных PIN вход для этого имени закрывается на 15 минут.
+    if (action === 'setpin') {
+      const pin = String(body.pin || '');
+      if (!PIN_RE.test(pin)) return send(res, 400, { error: 'PIN' });
+      const s = await load(store, room);
+      if (!s.players.some((p) => p.id === id)) return send(res, 403, { error: 'NOT_PLAYER' });
+      const salt = crypto.randomBytes(16);
+      await store.put(room, 'k:' + id, salt.toString('base64') + '|' + enc(pinKey(pin, salt), { id: rawId }));
+      return send(res, 200, { ...view(room, s, id, store), hasPin: true });
+    }
+    if (action === 'login') {
+      const s = await load(store, room);
+      const pl = s.players.find((p) => p.norm === normName(body.name || ''));
+      if (!pl) return send(res, 404, { error: 'NO_NAME' });
+      const fails = Number((await store.getMany(room, ['f:' + pl.id]))[0] || 0);
+      if (fails >= 5) return send(res, 429, { error: 'LOCKED' });
+      const [rec] = await store.getMany(room, ['k:' + pl.id]);
+      if (!rec) return send(res, 409, { error: 'NO_PIN' });
+      const pin = String(body.pin || '');
+      const [salt, box] = rec.split('|');
+      const d = PIN_RE.test(pin) ? dec(pinKey(pin, Buffer.from(salt, 'base64')), box) : null;
+      if (!d || hid(d.id) !== pl.id) {
+        await store.incr(room, 'f:' + pl.id, 15 * 60);
+        return send(res, 403, { error: 'BAD_PIN' });
+      }
+      await store.del(room, 'f:' + pl.id);
+      return send(res, 200, { id: d.id });
     }
     if (action === 'find') {
       const list = (await store.findRooms(id)).sort((a, b) => b.t - a.t).map((x) => x.room);

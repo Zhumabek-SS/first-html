@@ -8,6 +8,19 @@ function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
 }
+// личная ссылка «открыть на другом устройстве»: ?me=<ключ> делает это устройство тобой
+{
+  const q = new URLSearchParams(location.search);
+  const me = q.get('me');
+  if (me && /^[A-Za-z0-9-]{16,64}$/.test(me)) {
+    const old = localStorage.getItem('ss_id');
+    if (old && old !== me) localStorage.setItem('ss_id_prev', old);
+    localStorage.setItem('ss_id', me);
+    q.delete('me');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+    setTimeout(() => toast('Готово! Это устройство теперь ты 🎄'), 500);
+  }
+}
 let myId = localStorage.getItem('ss_id');
 if (!myId) { myId = uuid(); localStorage.setItem('ss_id', myId); }
 
@@ -41,6 +54,11 @@ const ERR = {
   SELF: 'Себя жарить нельзя 🙂 Впиши того, кто выпал тебе',
   NOT_RESTORE: 'В этой комнате уже идёт обычная игра',
   NOT_PLAYER: 'Сбросить может только участник этой комнаты',
+  PIN: 'PIN — от 4 до 8 цифр',
+  BAD_PIN: 'Неверный PIN',
+  LOCKED: 'Слишком много попыток. Подожди 15 минут',
+  NO_PIN: 'Этот игрок ещё не задал PIN. Задай его там, где записывался (блок «Ты в игре как…»)',
+  NO_NAME: 'Такого имени нет в этой комнате',
   SERVER: 'Ошибка сервера, попробуй ещё раз',
 };
 const errText = (e) => ERR[e.message] || ERR.SERVER;
@@ -88,11 +106,27 @@ function toast(msg) {
 let S = null;
 let lastCount = -1;
 let myTarget = null;
+let pinChanging = false;
+let knownPin;
 let targetBad = false;
 
 function render(s) {
   S = s;
   if (s.joined) localStorage.setItem('ss_room', room);
+  // PIN и вход с другого устройства
+  if (s.hasPin !== undefined) knownPin = s.hasPin; // в ответах на действия этого поля нет — помним последнее
+  $('pinSet').hidden = !(s.joined && (knownPin === false || pinChanging));
+  $('pinOk').hidden = !(s.joined && knownPin === true && !pinChanging);
+  $('loginCard').hidden = s.joined || !s.players.length;
+  if (!s.joined) {
+    const sel = $('loginName');
+    const want = s.players.map((p) => p.name).join('|');
+    if (sel.dataset.names !== want) {
+      sel.dataset.names = want;
+      sel.innerHTML = '<option value="">Кто ты?</option>' + s.players.map(() => '<option></option>').join('');
+      s.players.forEach((p, i) => { sel.options[i + 1].textContent = p.name; sel.options[i + 1].value = p.name; });
+    }
+  }
   $('roomName').textContent = room;
   const n = s.players.length;
   if (n !== lastCount) {
@@ -131,7 +165,15 @@ function render(s) {
 
   $('btnPlay').hidden = !(s.drawn && s.joined && !s.iRevealed);
   $('btnPlay').disabled = !!s.waitOthers;
-  if (s.waitOthers && s.joined) status = `⏳ Чтобы сайт вычислил, кого ты жаришь, остальные должны открыть эту ссылку. Уже зашли: ${s.waitOthers.ready} из ${s.waitOthers.total}`;
+  if (s.waitOthers && s.joined) {
+    const w = s.waitOthers, L = (a) => a.join(', ');
+    const parts = [];
+    if (w.unknown && w.unknown.length) parts.push(`${L(w.unknown)} тоже отметил(и) «Я не проходил игру». Так вычислить нельзя: игру не проходил только один. Пусть нажмёт «Изменить имя / кого жарю» и впишет, кого жарит.`);
+    if (w.bad && w.bad.length) parts.push(`У ${L(w.bad)} проблема с именем того, кого он жарит (такого игрока нет или его уже вписал другой). Пусть откроет сайт, нажмёт «Изменить имя / кого жарю» и впишет имя точно как в списке.`);
+    if (w.away && w.away.length) parts.push(`Ещё не открывал(и) сайт после записи: ${L(w.away)}. Пусть откроют ссылку.`);
+    if (w.mismatch) parts.push('Кто-то из троих вписал не того человека. Пусть каждый проверит, кого он жарит, и при ошибке нажмёт «Изменить имя / кого жарю».');
+    status = `⏳ Кнопка включится, когда сайт сможет вычислить, кого ты жаришь. Готово: ${w.ready} из ${w.total}. ` + parts.join(' ');
+  }
   $('status').textContent = status;
   $('btnReplay').hidden = !(s.drawn && s.joined && s.iRevealed);
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
@@ -343,6 +385,46 @@ $('btnJoin').onclick = async () => {
 };
 $('nameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnJoin').click(); });
 
+// перенос на другое устройство: личная ссылка с ключом (никому, кроме себя, не отправлять!)
+$('btnDevice').onclick = async () => {
+  const url = `${roomUrl()}&me=${encodeURIComponent(myId)}`;
+  if (!confirm('Это ТВОЯ личная ссылка: кто её откроет, станет тобой и увидит, кого ты жаришь, и твои чаты.\nОтправь её только себе (например, в «Избранное» Telegram) и открой на телефоне.')) return;
+  try { if (navigator.share && 'ontouchstart' in window) { await navigator.share({ title: 'Мой вход в Тайного Санту', url }); return; } }
+  catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('Личная ссылка скопирована 📋 Отправь её себе и открой на телефоне'); }
+  catch (e) { prompt('Скопируй и отправь себе:', url); }
+};
+
+$('btnPin').onclick = async () => {
+  const pin = $('pinNew').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) { toast('PIN — от 4 до 8 цифр'); return; }
+  $('btnPin').disabled = true;
+  try {
+    const r = await api('POST', { action: 'setpin', pin });
+    $('pinNew').value = '';
+    pinChanging = false;
+    knownPin = true; if (S) render(S);
+    toast('PIN сохранён 🔐 Запомни его!');
+  } catch (e) { toast(errText(e)); }
+  finally { $('btnPin').disabled = false; }
+};
+$('btnPinChange').onclick = () => { pinChanging = true; if (S) render(S); $('pinNew').focus(); };
+
+$('btnLogin').onclick = async () => {
+  const name = $('loginName').value, pin = $('loginPin').value.trim();
+  if (!name) { toast('Выбери своё имя'); return; }
+  if (!/^\d{4,8}$/.test(pin)) { toast('PIN — от 4 до 8 цифр'); return; }
+  $('btnLogin').disabled = true;
+  try {
+    const r = await api('POST', { action: 'login', name, pin });
+    const old = localStorage.getItem('ss_id');
+    if (old && old !== r.id) localStorage.setItem('ss_id_prev', old);
+    localStorage.setItem('ss_id', r.id);
+    localStorage.setItem('ss_room', room);
+    location.replace(`${location.pathname}?room=${encodeURIComponent(room)}`);
+  } catch (e) { toast(errText(e)); $('btnLogin').disabled = false; }
+};
+
 $('btnLeave').onclick = async () => {
   if (!confirm('Убрать твоё имя из списка, чтобы ввести заново?')) return;
   try { const s = await api('POST', { action: 'leave' }); $('nameInput').value = S && S.myName || ''; myTarget = null; targetBad = false; render(s); }
@@ -443,6 +525,11 @@ for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, k
 
 // ---------- старт и опрос ----------
 refresh();
-setInterval(() => { if (!document.hidden && $('game').hidden) refresh(); }, 3000);
+// пока ждём участников — опрос раз в 3 с, после жеребьёвки реже (бережём лимит запросов базы)
+let lastPoll = 0;
+setInterval(() => {
+  const every = S && S.drawn && !S.waitOthers ? 7000 : 3000;
+  if (!document.hidden && $('game').hidden && Date.now() - lastPoll >= every - 100) { lastPoll = Date.now(); refresh(); }
+}, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 $('unknownBox').onchange = () => { if (S) render(S); };

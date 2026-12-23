@@ -194,6 +194,13 @@ function redisStore(cfg) {
       const [r] = await pipe([['EVAL', CREATE_THREAD_LUA, 3, k(room, oKey), k(room, iKey), k(room, 'd'), oVal, iVal, TTL]]);
       return r;
     },
+    async incr(room, key, ttl) {
+      const [n] = await pipe([['INCR', k(room, key)], ['EXPIRE', k(room, key), ttl]]);
+      return Number(n);
+    },
+    async del(room, key) {
+      await pipe([['DEL', k(room, key)]]);
+    },
     async put(room, key, val) {
       await pipe([['EVAL', PUT_LUA, 2, k(room, key), k(room, 'p'), val, TTL]]);
     },
@@ -282,6 +289,14 @@ function memoryStore() {
     },
     async put(room, key, val) {
       get(room).kv[key] = val;
+    },
+    async incr(room, key) {
+      const r = get(room);
+      r.kv[key] = String(Number(r.kv[key] || 0) + 1);
+      return Number(r.kv[key]);
+    },
+    async del(room, key) {
+      delete get(room).kv[key];
     },
     async setNX(room, key, val) {
       const r = get(room);
