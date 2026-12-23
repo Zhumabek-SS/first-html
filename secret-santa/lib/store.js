@@ -32,6 +32,35 @@ return 'OK'
 // Ищем настройки базы под любыми именами, которые создаёт Vercel:
 // KV_REST_API_URL, UPSTASH_REDIS_REST_URL, с любым префиксом (STORAGE_KV_REST_API_URL и т.п.) — это REST Upstash;
 // REDIS_URL / *_REDIS_URL (redis:// или rediss://) — обычное TCP-подключение (Upstash или Redis Cloud).
+// ---------- анонимный чат ----------
+// Ключи чата — отдельные строки/списки с именами из хешей и случайных id (без общих хешей и
+// множеств, где порядок вставки мог бы выдать, кто с кем связан). Срок жизни всех ключей
+// выравнивается по ключу жеребьёвки: по TTL тоже не сопоставить пары.
+// KEYS[1] = ящик санты, KEYS[2] = ящик подопечного, KEYS[3] = жеребьёвка.
+const CREATE_THREAD_LUA = `
+local cur = redis.call('GET', KEYS[1])
+if cur then return cur end
+local ttl = redis.call('TTL', KEYS[3])
+if ttl < 60 then ttl = tonumber(ARGV[3]) end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ttl)
+return ARGV[1]
+`;
+const PUSH_LUA = `
+redis.call('RPUSH', KEYS[1], ARGV[1])
+redis.call('LTRIM', KEYS[1], -tonumber(ARGV[2]), -1)
+local ttl = redis.call('TTL', KEYS[2])
+if ttl < 60 then ttl = tonumber(ARGV[3]) end
+redis.call('EXPIRE', KEYS[1], ttl)
+return redis.call('LLEN', KEYS[1])
+`;
+const TAKE_LUA = `
+local v = redis.call('LRANGE', KEYS[1], 0, -1)
+redis.call('DEL', KEYS[1])
+return v
+`;
+const MSG_MAX = 300;
+
 function redisConfig() {
   const env = process.env;
   const keys = Object.keys(env).filter((k) => env[k]);
@@ -112,8 +141,45 @@ function redisStore(cfg) {
         ['EXPIRE', k(room, 'r'), TTL],
       ]);
     },
+    // Старые ключи чата после сброса не нужны: у новой жеребьёвки новое пространство имён,
+    // а прежние ключи сами истекут вместе со сроком комнаты.
     async reset(room) {
       await pipe([['DEL', k(room, 'p'), k(room, 'd'), k(room, 'r')]]);
+    },
+    // В каких комнатах записано это устройство (по хешу токена) — чтобы вернуть «потерянную» комнату.
+    async findRooms(id) {
+      const rooms = [];
+      let cur = '0', guard = 0;
+      do {
+        const [r] = await pipe([['SCAN', cur, 'MATCH', 'ss2:*:p', 'COUNT', 1000]]);
+        cur = String(r[0]);
+        for (const key of r[1]) rooms.push(key.slice(4, -2));
+      } while (cur !== '0' && ++guard < 50);
+      if (!rooms.length) return [];
+      const has = await pipe(rooms.map((room) => ['HGET', k(room, 'p'), id]));
+      return rooms.map((room, i) => (has[i] ? { room, t: Number(String(has[i]).split('|')[0]) } : null)).filter(Boolean);
+    },
+    async getMany(room, keys) {
+      return pipe(keys.map((key) => ['GET', k(room, key)]));
+    },
+    async createThread(room, oKey, iKey, oVal, iVal) {
+      const [r] = await pipe([['EVAL', CREATE_THREAD_LUA, 3, k(room, oKey), k(room, iKey), k(room, 'd'), oVal, iVal, TTL]]);
+      return r;
+    },
+    async push(room, key, val) {
+      await pipe([['EVAL', PUSH_LUA, 2, k(room, key), k(room, 'd'), val, MSG_MAX, TTL]]);
+    },
+    async range(room, key) {
+      const [r] = await pipe([['LRANGE', k(room, key), 0, -1]]);
+      return r || [];
+    },
+    async lens(room, keys) {
+      if (!keys.length) return [];
+      return (await pipe(keys.map((key) => ['LLEN', k(room, key)]))).map(Number);
+    },
+    async take(room, key) {
+      const [r] = await pipe([['EVAL', TAKE_LUA, 1, k(room, key)]]);
+      return r || [];
     },
   };
 }
@@ -122,7 +188,7 @@ function redisStore(cfg) {
 function memoryStore() {
   const rooms = (globalThis.__ssRooms = globalThis.__ssRooms || new Map());
   const get = (room) => {
-    if (!rooms.has(room)) rooms.set(room, { players: {}, draw: null, revealed: {} });
+    if (!rooms.has(room)) rooms.set(room, { players: {}, draw: null, revealed: {}, kv: {}, lists: {} });
     return rooms.get(room);
   };
   return {
@@ -156,6 +222,36 @@ function memoryStore() {
     },
     async reset(room) {
       rooms.delete(room);
+    },
+    async findRooms(id) {
+      return [...rooms.entries()].filter(([, r]) => r.players[id]).map(([room, r]) => ({ room, t: Number(r.players[id].split('|')[0]) }));
+    },
+    async getMany(room, keys) {
+      const r = get(room);
+      return keys.map((key) => r.kv[key] ?? null);
+    },
+    async createThread(room, oKey, iKey, oVal, iVal) {
+      const r = get(room);
+      if (r.kv[oKey]) return r.kv[oKey];
+      r.kv[oKey] = oVal;
+      r.kv[iKey] = iVal;
+      return oVal;
+    },
+    async push(room, key, val) {
+      const l = (get(room).lists[key] = get(room).lists[key] || []);
+      l.push(val);
+      if (l.length > MSG_MAX) l.splice(0, l.length - MSG_MAX);
+    },
+    async range(room, key) {
+      return [...(get(room).lists[key] || [])];
+    },
+    async lens(room, keys) {
+      return keys.map((key) => (get(room).lists[key] || []).length);
+    },
+    async take(room, key) {
+      const r = get(room), v = r.lists[key] || [];
+      delete r.lists[key];
+      return v;
     },
   };
 }

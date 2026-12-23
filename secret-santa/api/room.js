@@ -65,6 +65,93 @@ function unseal(id, box) {
   return Buffer.concat([d.update(ct), d.final()]).toString('utf8');
 }
 
+// ---------- анонимный чат «Тайный Санта ↔ подопечный» ----------
+// Когда санта заходит на сайт, сервер (только по его токену) узнаёт его подопечного и создаёт
+// «тред»: случайный id + случайный ключ. Их копию шифруем ключом санты, другую — ключом
+// подопечного, и кладём в разные ключи базы, имена которых — хеши. Подопечный получает
+// сообщения с пометкой «Тайный Санта», но ни имени, ни хеша санты ему не отдаётся.
+// Сообщения в базе — AES-GCM шифротекст ключом треда.
+const TEXT_MAX = 500;
+const dkOf = (draw) => crypto.createHash('sha256').update(JSON.stringify(draw)).digest('hex').slice(0, 12);
+const CK = {
+  o: (dk, h) => `c:${dk}:o:${h}`, // ящик санты (ключ — хеш санты)
+  i: (dk, h) => `c:${dk}:i:${h}`, // ящик подопечного (ключ — хеш подопечного)
+  m: (dk, t) => `c:${dk}:m:${t}`, // сообщения треда
+  p: (dk, h) => `c:${dk}:p:${h}`, // письма подопечного, написанные до того, как санта зашёл
+};
+function enc(key, obj) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), ct].map((b) => b.toString('base64')).join('.');
+}
+function dec(key, str) {
+  try {
+    const [iv, tag, ct] = str.split('.').map((x) => Buffer.from(x, 'base64'));
+    const d = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    d.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([d.update(ct), d.final()]).toString('utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+const pendKey = (dk, h) => crypto.createHmac('sha256', 'ss2-pend').update(dk + h).digest();
+const openThread = (rawId, box) => {
+  const j = JSON.parse(unseal(rawId, box));
+  return { t: j.t, key: Buffer.from(j.k, 'base64'), kid: j.h };
+};
+
+// Перенести письма «до санты» в тред (атомарно забираем список, дублей не будет).
+async function migratePending(store, room, dk, kidHid, th) {
+  const items = await store.take(room, CK.p(dk, kidHid));
+  const pk = pendKey(dk, kidHid);
+  for (const it of items) {
+    const m = dec(pk, it);
+    if (m) await store.push(room, CK.m(dk, th.t), enc(th.key, m));
+  }
+}
+
+// Возвращает { dk, kidName, toKid: тред где я санта, fromSanta: тред где я подопечный | null }.
+async function chatCtx(store, room, s, id, rawId) {
+  const me = s.players.find((p) => p.id === id);
+  if (!me || !s.draw || !s.draw[id]) return null;
+  const dk = dkOf(s.draw);
+  const kidName = unseal(rawId, s.draw[id]);
+  let [oBox, iBox] = await store.getMany(room, [CK.o(dk, id), CK.i(dk, id)]);
+  if (!oBox) {
+    const kid = s.players.find((p) => p.name === kidName);
+    if (!kid) return null;
+    const payload = JSON.stringify({ t: crypto.randomBytes(12).toString('hex'), k: crypto.randomBytes(32).toString('base64'), h: kid.id });
+    oBox = await store.createThread(room, CK.o(dk, id), CK.i(dk, kid.id), seal(me.pub, payload), seal(kid.pub, JSON.stringify({ ...JSON.parse(payload), h: undefined })));
+  }
+  const toKid = openThread(rawId, oBox);
+  const fromSanta = iBox ? openThread(rawId, iBox) : null;
+  // письма подопечного, отправленные раньше, чем появился тред
+  const [pa, pb] = await store.lens(room, [CK.p(dk, toKid.kid), CK.p(dk, id)]);
+  if (pa > 0) await migratePending(store, room, dk, toKid.kid, toKid);
+  if (pb > 0 && fromSanta) await migratePending(store, room, dk, id, fromSanta);
+  return { dk, kidName, toKid, fromSanta };
+}
+
+async function readMsgs(store, room, key, mine) {
+  return (await store.range(room, key))
+    .map((x) => dec(mine.key, x))
+    .filter(Boolean)
+    .map((m) => ({ me: m.r === mine.role, text: m.x, ts: m.ts }))
+    .sort((a, b) => a.ts - b.ts);
+}
+
+async function chatView(store, room, c, id) {
+  const kid = await readMsgs(store, room, CK.m(c.dk, c.toKid.t), { key: c.toKid.key, role: 's' });
+  let santa;
+  if (c.fromSanta) santa = await readMsgs(store, room, CK.m(c.dk, c.fromSanta.t), { key: c.fromSanta.key, role: 'k' });
+  else {
+    const pk = pendKey(c.dk, id);
+    santa = (await store.range(room, CK.p(c.dk, id))).map((x) => dec(pk, x)).filter(Boolean).map((m) => ({ me: true, text: m.x, ts: m.ts }));
+  }
+  return { kid: { name: c.kidName, msgs: kid }, santa: { msgs: santa } };
+}
+
 function parsePlayers(raw) {
   return Object.entries(raw)
     .map(([id, v]) => {
@@ -123,7 +210,18 @@ module.exports = async function handler(req, res) {
     const rawId = id;
     id = hid(rawId);
 
-    if (req.method === 'GET') return send(res, 200, view(room, await load(store, room), id, store));
+    if (req.method === 'GET') {
+      const s = await load(store, room);
+      const v = view(room, s, id, store);
+      // счётчики сообщений для значков «новое»
+      const c = await chatCtx(store, room, s, id, rawId);
+      if (c) {
+        const keys = [CK.m(c.dk, c.toKid.t), c.fromSanta ? CK.m(c.dk, c.fromSanta.t) : CK.p(c.dk, id)];
+        const [a, b] = await store.lens(room, keys);
+        v.chat = { kid: a, santa: b, id: c.dk };
+      }
+      return send(res, 200, v);
+    }
 
     const action = body.action;
     if (action === 'join') {
@@ -148,6 +246,26 @@ module.exports = async function handler(req, res) {
       await store.reveal(room, id);
       s.revealed[id] = '1';
       return send(res, 200, { ...view(room, s, id, store), target });
+    }
+    if (action === 'find') {
+      const list = (await store.findRooms(id)).sort((a, b) => b.t - a.t).map((x) => x.room);
+      return send(res, 200, { rooms: list });
+    }
+    if (action === 'chat' || action === 'send') {
+      const s = await load(store, room);
+      const c = await chatCtx(store, room, s, id, rawId);
+      if (!c) return send(res, 409, { error: 'NO_CHAT' });
+      if (action === 'send') {
+        const text = String(body.text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXT_MAX);
+        if (!text) return send(res, 400, { error: 'TEXT' });
+        const ts = Date.now();
+        if (body.to === 'kid') await store.push(room, CK.m(c.dk, c.toKid.t), enc(c.toKid.key, { r: 's', x: text, ts }));
+        else if (body.to === 'santa') {
+          if (c.fromSanta) await store.push(room, CK.m(c.dk, c.fromSanta.t), enc(c.fromSanta.key, { r: 'k', x: text, ts }));
+          else await store.push(room, CK.p(c.dk, id), enc(pendKey(c.dk, id), { r: 'k', x: text, ts }));
+        } else return send(res, 400, { error: 'TO' });
+      }
+      return send(res, 200, await chatView(store, room, c, id));
     }
     if (action === 'reset') {
       await store.reset(room);
