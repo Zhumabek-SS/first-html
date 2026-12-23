@@ -63,6 +63,14 @@ if ttl < 60 then ttl = tonumber(ARGV[3]) end
 redis.call('EXPIRE', KEYS[1], ttl)
 return redis.call('LLEN', KEYS[1])
 `;
+const SETNX_LUA = `
+local cur = redis.call('GET', KEYS[1])
+if cur then return cur end
+local ttl = redis.call('TTL', KEYS[2])
+if ttl < 60 then ttl = tonumber(ARGV[2]) end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
+return ARGV[1]
+`;
 const TAKE_LUA = `
 local v = redis.call('LRANGE', KEYS[1], 0, -1)
 redis.call('DEL', KEYS[1])
@@ -180,6 +188,10 @@ function redisStore(cfg) {
       const [r] = await pipe([['EVAL', CREATE_THREAD_LUA, 3, k(room, oKey), k(room, iKey), k(room, 'd'), oVal, iVal, TTL]]);
       return r;
     },
+    async setNX(room, key, val) {
+      const [r] = await pipe([['EVAL', SETNX_LUA, 2, k(room, key), k(room, 'p'), val, TTL]]);
+      return r;
+    },
     async push(room, key, val) {
       await pipe([['EVAL', PUSH_LUA, 2, k(room, key), k(room, 'd'), val, MSG_MAX, TTL]]);
     },
@@ -258,6 +270,11 @@ function memoryStore() {
       r.kv[oKey] = oVal;
       r.kv[iKey] = iVal;
       return oVal;
+    },
+    async setNX(room, key, val) {
+      const r = get(room);
+      if (!r.kv[key]) r.kv[key] = val;
+      return r.kv[key];
     },
     async push(room, key, val) {
       const l = (get(room).lists[key] = get(room).lists[key] || []);

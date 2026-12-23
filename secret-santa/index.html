@@ -369,6 +369,9 @@
       <p class="sub" id="restoreNote" hidden>♻️ Восстанавливаем прошлую игру. Впиши своё имя как раньше и кого ты жаришь (это было написано у тебя на экране).</p>
       <input id="nameInput" maxlength="20" placeholder="Например, Маша" autocomplete="off" autocapitalize="words" enterkeyhint="done" />
       <input id="targetInput" maxlength="20" placeholder="Кого ты жаришь? (имя)" autocomplete="off" autocapitalize="words" enterkeyhint="done" hidden />
+      <label class="sub" id="unknownWrap" hidden style="display:flex;gap:10px;align-items:center;justify-content:center;cursor:pointer">
+        <input type="checkbox" id="unknownBox" style="width:22px;height:22px;flex:none;accent-color:#2ee6b0" /> Я не проходил игру — не знаю, кого жарю
+      </label>
       <button class="btn" id="btnJoin">Я в деле! 🎅</button>
     </section>
 

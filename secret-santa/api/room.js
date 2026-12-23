@@ -78,6 +78,7 @@ const CK = {
   i: (dk, h) => `c:${dk}:i:${h}`, // ящик подопечного (ключ — хеш подопечного)
   m: (dk, t) => `c:${dk}:m:${t}`, // сообщения треда
   p: (dk, h) => `c:${dk}:p:${h}`, // письма подопечного, написанные до того, как санта зашёл
+  t: (dk, h) => `c:${dk}:t:${h}`, // вычисленная цель игрока, который не проходил игру (зашифрована для него)
 };
 function enc(key, obj) {
   const iv = crypto.randomBytes(12);
@@ -114,8 +115,9 @@ async function migratePending(store, room, dk, kidHid, th) {
 // Возвращает { dk, kidName, toKid: тред где я санта, fromSanta: тред где я подопечный | null }.
 async function chatCtx(store, room, s, id, rawId) {
   const me = s.players.find((p) => p.id === id);
-  const box = myBox(s, id);
-  if (!me || !box) return null;
+  if (!me || (isPending(s, id) && !s.revealed[id])) return null; // сначала пройти игру
+  const box = await myBox(store, room, s, id);
+  if (!box) return null;
   const dk = dkOf(s);
   const kidName = unseal(rawId, box);
   let [oBox, iBox] = await store.getMany(room, [CK.o(dk, id), CK.i(dk, id)]);
@@ -166,14 +168,29 @@ function parsePlayers(raw) {
 const normName = (n) => String(n).replace(/\s+/g, ' ').trim().toLocaleUpperCase('ru').replace(/Ё/g, 'Е');
 const isRestore = (s) => s.mode === 'restore';
 const restoreFull = (s) => isRestore(s) && s.players.length === MAX && s.players.every((p) => p.tb);
+// При восстановлении игрок, который не проходил игру, отмечается «X»: его цель сайт вычислит сам.
+const UNKNOWN = 'X';
+const isPending = (s, id) => !s.draw && restoreFull(s) && s.players.some((p) => p.id === id && p.tb === UNKNOWN);
 // Зашифрованное «кого я жарю» для игрока: из жеребьёвки или (при восстановлении) из его же записи.
-function myBox(s, id) {
+// Для «X»: у остальных уже есть треды чата (ящик «in» создаётся у каждого, кого кто-то жарит),
+// значит, единственный игрок без такого ящика — тот, кого никто не жарит, то есть цель «X».
+// Результат сразу шифруется ключом этого игрока; открыть его можно только с его телефона.
+async function myBox(store, room, s, id) {
   if (s.draw) return s.draw[id] || null;
-  if (restoreFull(s)) {
-    const me = s.players.find((p) => p.id === id);
-    return me ? me.tb : null;
-  }
-  return null;
+  if (!restoreFull(s)) return null;
+  const me = s.players.find((p) => p.id === id);
+  if (!me) return null;
+  if (me.tb !== UNKNOWN) return me.tb;
+  const dk = dkOf(s);
+  const [stored] = await store.getMany(room, [CK.t(dk, id)]);
+  if (stored) return stored;
+  const others = s.players.filter((p) => p.id !== id);
+  if (others.some((p) => p.tb === UNKNOWN)) return null; // двое не знают — вычислить нельзя
+  const r = await store.getMany(room, [...others.map((o) => CK.o(dk, o.id)), ...others.map((o) => CK.i(dk, o.id))]);
+  if (others.some((o, i) => !r[i])) return null; // кто-то из остальных ещё не заходил после восстановления
+  const free = others.filter((o, i) => !r[others.length + i]);
+  if (free.length !== 1) return null;
+  return store.setNX(room, CK.t(dk, id), seal(me.pub, free[0].name));
 }
 const drawKey = (s) => (s.draw ? JSON.stringify(s.draw) : 'r:' + s.players.map((p) => p.tb).join(','));
 
@@ -202,7 +219,7 @@ function view(room, s, id, store) {
     joined: !!me,
     myName: me ? me.name : null,
     drawn: !!s.draw || restoreFull(s),
-    iRevealed: !!(me && (s.revealed[id] || restoreFull(s))),
+    iRevealed: !!(me && (s.revealed[id] || (restoreFull(s) && !isPending(s, id)))),
     ...(isRestore(s) ? { restore: true } : {}),
   };
 }
@@ -231,6 +248,7 @@ module.exports = async function handler(req, res) {
       const s = await load(store, room);
       const v = view(room, s, id, store);
       // счётчики сообщений для значков «новое»
+      if (isPending(s, id) && !s.revealed[id]) v.waitOthers = !(await myBox(store, room, s, id));
       const c = await chatCtx(store, room, s, id, rawId);
       if (c && c.err) v.chatErr = c.err;
       else if (c) {
@@ -247,7 +265,12 @@ module.exports = async function handler(req, res) {
       if (!NAME_RE.test(name)) return send(res, 400, { error: 'NAME' });
       const norm = normName(name);
       let tb = '';
-      if (body.target !== undefined) {
+      if (body.unknown === true) {
+        // при восстановлении: «я не проходил игру» — цель вычислится, когда остальные зайдут
+        const m = await store.setRestore(room);
+        if (m !== 'OK') return send(res, 409, { error: m });
+        tb = '|' + UNKNOWN;
+      } else if (body.target !== undefined) {
         // восстановление прошлой игры: игрок сам вписывает, кого жарил (видел это на экране)
         const target = String(body.target || '').replace(/\s+/g, ' ').trim();
         if (!NAME_RE.test(target)) return send(res, 400, { error: 'TARGET' });
@@ -268,13 +291,14 @@ module.exports = async function handler(req, res) {
     if (action === 'reveal') {
       const s = await load(store, room);
       if (!s.draw && !restoreFull(s)) return send(res, 409, { error: 'NOT_DRAWN' });
-      const box = myBox(s, id);
-      if (!box) return send(res, 403, { error: 'NOT_PLAYER' });
+      if (!s.players.some((p) => p.id === id)) return send(res, 403, { error: 'NOT_PLAYER' });
+      const box = await myBox(store, room, s, id);
+      if (!box) return send(res, 409, { error: 'WAIT' });
       const target = unseal(rawId, box);
-      if (s.draw) await store.reveal(room, id);
+      if (s.draw || isPending(s, id)) await store.reveal(room, id);
       s.revealed[id] = '1';
       const extra = {};
-      if (!s.draw && !s.players.some((p) => p.id !== id && p.norm === normName(target))) extra.targetBad = true;
+      if (!s.draw && !isPending(s, id) && !s.players.some((p) => p.id !== id && p.norm === normName(target))) extra.targetBad = true;
       return send(res, 200, { ...view(room, s, id, store), target, ...extra });
     }
     if (action === 'find') {

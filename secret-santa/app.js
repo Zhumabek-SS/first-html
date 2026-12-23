@@ -114,7 +114,8 @@ function render(s) {
   $('meCard').hidden = !s.joined;
   const restore = urlRestore || !!s.restore;
   $('restoreNote').hidden = !restore;
-  $('targetInput').hidden = !restore;
+  $('unknownWrap').hidden = !restore;
+  $('targetInput').hidden = !restore || $('unknownBox').checked;
   $('btnLeave').hidden = s.drawn && !s.restore;
   $('btnLeave').textContent = s.restore ? 'Изменить имя / кого жарю' : 'Изменить имя';
   $('btnReset').hidden = n > 0 && !s.joined;
@@ -129,6 +130,9 @@ function render(s) {
   $('status').textContent = status;
 
   $('btnPlay').hidden = !(s.drawn && s.joined && !s.iRevealed);
+  $('btnPlay').disabled = !!s.waitOthers;
+  if (s.waitOthers && s.joined) status = '⏳ Ждём, пока остальные трое откроют сайт по ссылке — после этого можно играть';
+  $('status').textContent = status;
   $('btnReplay').hidden = !(s.drawn && s.joined && s.iRevealed);
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
   if (myTarget) $('resultName').textContent = accusative(myTarget);
@@ -285,7 +289,14 @@ export function accusative(full) {
 }
 
 async function loadTarget() {
-  try { const r = await api('POST', { action: 'reveal' }); myTarget = r.target; targetBad = !!r.targetBad; render(r); } catch (e) {}
+  try {
+    const r = await api('POST', { action: 'reveal' });
+    myTarget = r.target; targetBad = !!r.targetBad;
+    // в ответе нет счётчиков чата — берём их из последнего опроса, иначе чат мигнёт и спрячется
+    if (S && !r.chat && S.chat) { r.chat = S.chat; r.chatErr = S.chatErr; }
+    render(r);
+    if (!r.chat) refresh();
+  } catch (e) {}
 }
 
 async function refresh() {
@@ -295,7 +306,7 @@ async function refresh() {
     // открыли без ссылки или чужую заполненную комнату — ищем комнату, где записан этот телефон
     if (!s.joined && !refresh.searched && (!urlRoom || s.players.length >= s.max)) findMyRoom();
   }
-  catch (e) { $('status').textContent = errText(e); }
+  catch (e) { console.error('refresh', e); $('status').textContent = errText(e); }
 }
 
 // Открыли сайт без ссылки и тут не записаны — ищем комнату, где записан этот телефон.
@@ -320,7 +331,8 @@ $('btnJoin').onclick = async () => {
   $('btnJoin').disabled = true;
   try {
     const body = { action: 'join', name };
-    if (!$('targetInput').hidden) body.target = $('targetInput').value.replace(/\s+/g, ' ').trim();
+    if (!$('unknownWrap').hidden && $('unknownBox').checked) body.unknown = true;
+    else if (!$('targetInput').hidden) body.target = $('targetInput').value.replace(/\s+/g, ' ').trim();
     if (body.target !== undefined && body.target.length < 2) { toast('Впиши, кого ты жаришь'); return; }
     const s = await api('POST', body);
     myTarget = null; targetBad = false;
@@ -432,3 +444,4 @@ for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, k
 refresh();
 setInterval(() => { if (!document.hidden && $('game').hidden) refresh(); }, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+$('unknownBox').onchange = () => { if (S) render(S); };
