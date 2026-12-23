@@ -14,6 +14,7 @@ if (!myId) { myId = uuid(); localStorage.setItem('ss_id', myId); }
 const cleanRoom = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32);
 // комната из ссылки; если ссылки нет — та, где ты записан на этом телефоне
 const urlRoom = cleanRoom(new URLSearchParams(location.search).get('room'));
+const urlRestore = new URLSearchParams(location.search).get('restore') === '1';
 let room = urlRoom || cleanRoom(localStorage.getItem('ss_room')) || 'santa';
 if (!urlRoom && room !== 'santa') history.replaceState(null, '', `?room=${room}`);
 const roomUrl = () => `${location.origin}${location.pathname}?room=${encodeURIComponent(room)}`;
@@ -36,6 +37,10 @@ const ERR = {
   DRAWN: 'Жеребьёвка уже прошла',
   NAME: 'Имя: от 2 до 20 букв',
   NETWORK: 'Нет связи с сервером',
+  TARGET: 'Впиши, кого ты жаришь (имя из прошлой игры)',
+  SELF: 'Себя жарить нельзя 🙂 Впиши того, кто выпал тебе',
+  NOT_RESTORE: 'В этой комнате уже идёт обычная игра',
+  NOT_PLAYER: 'Сбросить может только участник этой комнаты',
   SERVER: 'Ошибка сервера, попробуй ещё раз',
 };
 const errText = (e) => ERR[e.message] || ERR.SERVER;
@@ -83,6 +88,7 @@ function toast(msg) {
 let S = null;
 let lastCount = -1;
 let myTarget = null;
+let targetBad = false;
 
 function render(s) {
   S = s;
@@ -106,11 +112,18 @@ function render(s) {
   }
   $('joinCard').hidden = s.joined || s.drawn || n >= s.max;
   $('meCard').hidden = !s.joined;
-  $('btnLeave').hidden = s.drawn;
+  const restore = urlRestore || !!s.restore;
+  $('restoreNote').hidden = !restore;
+  $('targetInput').hidden = !restore;
+  $('btnLeave').hidden = s.drawn && !s.restore;
+  $('btnLeave').textContent = s.restore ? 'Изменить имя / кого жарю' : 'Изменить имя';
+  $('btnReset').hidden = n > 0 && !s.joined;
   if (s.joined) $('myName').textContent = s.myName;
 
   let status;
-  if (s.drawn) status = s.joined ? 'Все в сборе! Жеребьёвка готова 🎉' : 'Все 4 места заняты, игра уже идёт.';
+  if (s.restore && s.drawn) status = s.joined ? 'Прошлая игра восстановлена 🎉' : 'Все 4 места заняты, игра уже идёт.';
+  else if (s.restore) status = `♻️ Восстанавливаем прошлую игру: ждём ещё ${s.max - n}…`;
+  else if (s.drawn) status = s.joined ? 'Все в сборе! Жеребьёвка готова 🎉' : 'Все 4 места заняты, игра уже идёт.';
   else if (n === 0) status = 'Пока никого. Будь первым!';
   else status = `Ждём ещё ${s.max - n} ${s.max - n === 1 ? 'человека' : 'человек'}…`;
   $('status').textContent = status;
@@ -119,6 +132,11 @@ function render(s) {
   $('btnReplay').hidden = !(s.drawn && s.joined && s.iRevealed);
   $('resultBox').hidden = !(s.drawn && s.joined && s.iRevealed && myTarget);
   if (myTarget) $('resultName').textContent = accusative(myTarget);
+  const warn = targetBad ? `Имени «${myTarget}» нет среди игроков. Проверь, как оно написано, и нажми «Изменить имя», чтобы вписать заново.`
+    : s.chatErr === 'DUP' ? 'Похоже, кто-то ещё вписал этого же человека. Проверь, точно ли ты жаришь именно его, и при ошибке нажми «Изменить имя».'
+    : s.chatErr === 'NOKID' ? 'Такого имени нет среди игроков: нажми «Изменить имя» и впиши заново.' : '';
+  $('targetWarn').hidden = !warn;
+  $('targetWarn').textContent = warn;
   $('btnShare').textContent = s.drawn ? '🔗 Скопировать ссылку на эту комнату' : '📨 Отправить ссылку друзьям';
   $('btnDemo').hidden = s.drawn;
   $('storageWarn').hidden = !(s.storage === 'memory' && !/^(localhost|127\.)/.test(location.hostname));
@@ -267,14 +285,15 @@ export function accusative(full) {
 }
 
 async function loadTarget() {
-  try { const r = await api('POST', { action: 'reveal' }); myTarget = r.target; render(r); } catch (e) {}
+  try { const r = await api('POST', { action: 'reveal' }); myTarget = r.target; targetBad = !!r.targetBad; render(r); } catch (e) {}
 }
 
 async function refresh() {
   try {
     const s = await api('GET');
     render(s);
-    if (!s.joined && !urlRoom && !refresh.searched) findMyRoom();
+    // открыли без ссылки или чужую заполненную комнату — ищем комнату, где записан этот телефон
+    if (!s.joined && !refresh.searched && (!urlRoom || s.players.length >= s.max)) findMyRoom();
   }
   catch (e) { $('status').textContent = errText(e); }
 }
@@ -300,7 +319,11 @@ $('btnJoin').onclick = async () => {
   if (name.length < 2) { toast('Напиши имя хотя бы из 2 букв'); return; }
   $('btnJoin').disabled = true;
   try {
-    const s = await api('POST', { action: 'join', name });
+    const body = { action: 'join', name };
+    if (!$('targetInput').hidden) body.target = $('targetInput').value.replace(/\s+/g, ' ').trim();
+    if (body.target !== undefined && body.target.length < 2) { toast('Впиши, кого ты жаришь'); return; }
+    const s = await api('POST', body);
+    myTarget = null; targetBad = false;
     toast(`Ура, ${s.myName}, ты в игре! 🎄`);
     $('nameInput').blur();
     render(s);
@@ -311,7 +334,7 @@ $('nameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('bt
 
 $('btnLeave').onclick = async () => {
   if (!confirm('Убрать твоё имя из списка, чтобы ввести заново?')) return;
-  try { const s = await api('POST', { action: 'leave' }); $('nameInput').value = S && S.myName || ''; render(s); }
+  try { const s = await api('POST', { action: 'leave' }); $('nameInput').value = S && S.myName || ''; myTarget = null; targetBad = false; render(s); }
   catch (e) { toast(errText(e)); }
 };
 

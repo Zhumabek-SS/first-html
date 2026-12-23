@@ -23,6 +23,14 @@ redis.call('EXPIRE', KEYS[1], tonumber(ARGV[5]))
 return 'OK'
 `;
 
+// Режим «восстановление прошлой игры»: включается только в пустой комнате (или уже включён).
+const RESTORE_LUA = `
+if redis.call('GET', KEYS[2]) == 'restore' then return 'OK' end
+if redis.call('HLEN', KEYS[1]) > 0 or redis.call('EXISTS', KEYS[3]) == 1 then return 'NOT_RESTORE' end
+redis.call('SET', KEYS[2], 'restore', 'EX', tonumber(ARGV[1]))
+return 'OK'
+`;
+
 const LEAVE_LUA = `
 if redis.call('EXISTS', KEYS[2]) == 1 then return 'DRAWN' end
 redis.call('HDEL', KEYS[1], ARGV[1])
@@ -40,6 +48,7 @@ return 'OK'
 const CREATE_THREAD_LUA = `
 local cur = redis.call('GET', KEYS[1])
 if cur then return cur end
+if redis.call('EXISTS', KEYS[2]) == 1 then return 'DUP' end
 local ttl = redis.call('TTL', KEYS[3])
 if ttl < 60 then ttl = tonumber(ARGV[3]) end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
@@ -117,12 +126,17 @@ function redisStore(cfg) {
   return {
     kind: 'redis',
     async state(room) {
-      const [p, d, rv] = await pipe([
+      const [p, d, rv, m] = await pipe([
         ['HGETALL', k(room, 'p')],
         ['GET', k(room, 'd')],
         ['HGETALL', k(room, 'r')],
+        ['GET', k(room, 'm')],
       ]);
-      return { players: pairs(p), draw: d ? JSON.parse(d) : null, revealed: pairs(rv) };
+      return { players: pairs(p), draw: d ? JSON.parse(d) : null, revealed: pairs(rv), mode: m || null };
+    },
+    async setRestore(room) {
+      const [r] = await pipe([['EVAL', RESTORE_LUA, 3, k(room, 'p'), k(room, 'm'), k(room, 'd'), TTL]]);
+      return r;
     },
     async join(room, id, value, name) {
       const [r] = await pipe([['EVAL', JOIN_LUA, 2, k(room, 'p'), k(room, 'd'), id, value, name, MAX, TTL]]);
@@ -144,7 +158,7 @@ function redisStore(cfg) {
     // Старые ключи чата после сброса не нужны: у новой жеребьёвки новое пространство имён,
     // а прежние ключи сами истекут вместе со сроком комнаты.
     async reset(room) {
-      await pipe([['DEL', k(room, 'p'), k(room, 'd'), k(room, 'r')]]);
+      await pipe([['DEL', k(room, 'p'), k(room, 'd'), k(room, 'r'), k(room, 'm')]]);
     },
     // В каких комнатах записано это устройство (по хешу токена) — чтобы вернуть «потерянную» комнату.
     async findRooms(id) {
@@ -195,7 +209,14 @@ function memoryStore() {
     kind: 'memory',
     async state(room) {
       const r = get(room);
-      return { players: { ...r.players }, draw: r.draw ? JSON.parse(r.draw) : null, revealed: { ...r.revealed } };
+      return { players: { ...r.players }, draw: r.draw ? JSON.parse(r.draw) : null, revealed: { ...r.revealed }, mode: r.mode || null };
+    },
+    async setRestore(room) {
+      const r = get(room);
+      if (r.mode === 'restore') return 'OK';
+      if (Object.keys(r.players).length || r.draw) return 'NOT_RESTORE';
+      r.mode = 'restore';
+      return 'OK';
     },
     async join(room, id, value, name) {
       const r = get(room);
@@ -233,6 +254,7 @@ function memoryStore() {
     async createThread(room, oKey, iKey, oVal, iVal) {
       const r = get(room);
       if (r.kv[oKey]) return r.kv[oKey];
+      if (r.kv[iKey]) return 'DUP';
       r.kv[oKey] = oVal;
       r.kv[iKey] = iVal;
       return oVal;

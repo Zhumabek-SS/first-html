@@ -72,7 +72,7 @@ function unseal(id, box) {
 // сообщения с пометкой «Тайный Санта», но ни имени, ни хеша санты ему не отдаётся.
 // Сообщения в базе — AES-GCM шифротекст ключом треда.
 const TEXT_MAX = 500;
-const dkOf = (draw) => crypto.createHash('sha256').update(JSON.stringify(draw)).digest('hex').slice(0, 12);
+const dkOf = (s) => crypto.createHash('sha256').update(drawKey(s)).digest('hex').slice(0, 12);
 const CK = {
   o: (dk, h) => `c:${dk}:o:${h}`, // ящик санты (ключ — хеш санты)
   i: (dk, h) => `c:${dk}:i:${h}`, // ящик подопечного (ключ — хеш подопечного)
@@ -114,15 +114,17 @@ async function migratePending(store, room, dk, kidHid, th) {
 // Возвращает { dk, kidName, toKid: тред где я санта, fromSanta: тред где я подопечный | null }.
 async function chatCtx(store, room, s, id, rawId) {
   const me = s.players.find((p) => p.id === id);
-  if (!me || !s.draw || !s.draw[id]) return null;
-  const dk = dkOf(s.draw);
-  const kidName = unseal(rawId, s.draw[id]);
+  const box = myBox(s, id);
+  if (!me || !box) return null;
+  const dk = dkOf(s);
+  const kidName = unseal(rawId, box);
   let [oBox, iBox] = await store.getMany(room, [CK.o(dk, id), CK.i(dk, id)]);
   if (!oBox) {
-    const kid = s.players.find((p) => p.name === kidName);
-    if (!kid) return null;
+    const kid = s.players.find((p) => p.norm === normName(kidName) && p.id !== id);
+    if (!kid) return { err: 'NOKID' };
     const payload = JSON.stringify({ t: crypto.randomBytes(12).toString('hex'), k: crypto.randomBytes(32).toString('base64'), h: kid.id });
     oBox = await store.createThread(room, CK.o(dk, id), CK.i(dk, kid.id), seal(me.pub, payload), seal(kid.pub, JSON.stringify({ ...JSON.parse(payload), h: undefined })));
+    if (oBox === 'DUP') return { err: 'DUP' }; // при восстановлении двое вписали одного и того же
   }
   const toKid = openThread(rawId, oBox);
   const fromSanta = iBox ? openThread(rawId, iBox) : null;
@@ -155,16 +157,30 @@ async function chatView(store, room, c, id) {
 function parsePlayers(raw) {
   return Object.entries(raw)
     .map(([id, v]) => {
-      const [t, , name, pub] = v.split('|');
-      return { id, t: Number(t), name, pub };
+      const [t, norm, name, pub, tb] = v.split('|');
+      return { id, t: Number(t), norm, name, pub, tb: tb || null };
     })
     .sort((a, b) => a.t - b.t);
 }
 
+const normName = (n) => String(n).replace(/\s+/g, ' ').trim().toLocaleUpperCase('ru').replace(/Ё/g, 'Е');
+const isRestore = (s) => s.mode === 'restore';
+const restoreFull = (s) => isRestore(s) && s.players.length === MAX && s.players.every((p) => p.tb);
+// Зашифрованное «кого я жарю» для игрока: из жеребьёвки или (при восстановлении) из его же записи.
+function myBox(s, id) {
+  if (s.draw) return s.draw[id] || null;
+  if (restoreFull(s)) {
+    const me = s.players.find((p) => p.id === id);
+    return me ? me.tb : null;
+  }
+  return null;
+}
+const drawKey = (s) => (s.draw ? JSON.stringify(s.draw) : 'r:' + s.players.map((p) => p.tb).join(','));
+
 async function load(store, room) {
   let s = await store.state(room);
   let players = parsePlayers(s.players);
-  if (!s.draw && players.length === MAX) {
+  if (!s.draw && players.length === MAX && s.mode !== 'restore') {
     const p = derange(players);
     const draw = {};
     players.forEach((pl, i) => (draw[pl.id] = seal(pl.pub, players[p[i]].name)));
@@ -172,7 +188,7 @@ async function load(store, room) {
     s = await store.state(room);
     players = parsePlayers(s.players);
   }
-  return { players, draw: s.draw, revealed: s.revealed };
+  return { players, draw: s.draw, revealed: s.revealed, mode: s.mode };
 }
 
 function view(room, s, id, store) {
@@ -182,11 +198,12 @@ function view(room, s, id, store) {
     max: MAX,
     storage: store.kind,
     ...(store.kind === 'memory' ? { envHint: envHint() } : {}),
-    players: s.players.map((p) => ({ name: p.name, me: p.id === id, revealed: !!s.revealed[p.id] })),
+    players: s.players.map((p) => ({ name: p.name, me: p.id === id, revealed: !!s.revealed[p.id] || isRestore(s) })),
     joined: !!me,
     myName: me ? me.name : null,
-    drawn: !!s.draw,
-    iRevealed: !!(me && s.revealed[id]),
+    drawn: !!s.draw || restoreFull(s),
+    iRevealed: !!(me && (s.revealed[id] || restoreFull(s))),
+    ...(isRestore(s) ? { restore: true } : {}),
   };
 }
 
@@ -215,7 +232,8 @@ module.exports = async function handler(req, res) {
       const v = view(room, s, id, store);
       // счётчики сообщений для значков «новое»
       const c = await chatCtx(store, room, s, id, rawId);
-      if (c) {
+      if (c && c.err) v.chatErr = c.err;
+      else if (c) {
         const keys = [CK.m(c.dk, c.toKid.t), c.fromSanta ? CK.m(c.dk, c.fromSanta.t) : CK.p(c.dk, id)];
         const [a, b] = await store.lens(room, keys);
         v.chat = { kid: a, santa: b, id: c.dk };
@@ -227,8 +245,18 @@ module.exports = async function handler(req, res) {
     if (action === 'join') {
       const name = String(body.name || '').replace(/\s+/g, ' ').trim();
       if (!NAME_RE.test(name)) return send(res, 400, { error: 'NAME' });
-      const norm = name.toLocaleUpperCase('ru').replace(/Ё/g, 'Е');
-      const r = await store.join(room, id, `${Date.now()}|${norm}|${name}|${pubOf(rawId)}`, norm);
+      const norm = normName(name);
+      let tb = '';
+      if (body.target !== undefined) {
+        // восстановление прошлой игры: игрок сам вписывает, кого жарил (видел это на экране)
+        const target = String(body.target || '').replace(/\s+/g, ' ').trim();
+        if (!NAME_RE.test(target)) return send(res, 400, { error: 'TARGET' });
+        if (normName(target) === norm) return send(res, 400, { error: 'SELF' });
+        const m = await store.setRestore(room);
+        if (m !== 'OK') return send(res, 409, { error: m });
+        tb = '|' + seal(pubOf(rawId), target);
+      } else if ((await store.state(room)).mode === 'restore') return send(res, 400, { error: 'TARGET' });
+      const r = await store.join(room, id, `${Date.now()}|${norm}|${name}|${pubOf(rawId)}${tb}`, norm);
       if (r !== 'OK') return send(res, 409, { error: r });
       return send(res, 200, view(room, await load(store, room), id, store));
     }
@@ -239,13 +267,15 @@ module.exports = async function handler(req, res) {
     }
     if (action === 'reveal') {
       const s = await load(store, room);
-      if (!s.draw) return send(res, 409, { error: 'NOT_DRAWN' });
-      const box = s.draw[id];
+      if (!s.draw && !restoreFull(s)) return send(res, 409, { error: 'NOT_DRAWN' });
+      const box = myBox(s, id);
       if (!box) return send(res, 403, { error: 'NOT_PLAYER' });
       const target = unseal(rawId, box);
-      await store.reveal(room, id);
+      if (s.draw) await store.reveal(room, id);
       s.revealed[id] = '1';
-      return send(res, 200, { ...view(room, s, id, store), target });
+      const extra = {};
+      if (!s.draw && !s.players.some((p) => p.id !== id && p.norm === normName(target))) extra.targetBad = true;
+      return send(res, 200, { ...view(room, s, id, store), target, ...extra });
     }
     if (action === 'find') {
       const list = (await store.findRooms(id)).sort((a, b) => b.t - a.t).map((x) => x.room);
@@ -255,6 +285,7 @@ module.exports = async function handler(req, res) {
       const s = await load(store, room);
       const c = await chatCtx(store, room, s, id, rawId);
       if (!c) return send(res, 409, { error: 'NO_CHAT' });
+      if (c.err) return send(res, 409, { error: c.err });
       if (action === 'send') {
         const text = String(body.text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXT_MAX);
         if (!text) return send(res, 400, { error: 'TEXT' });
@@ -268,6 +299,9 @@ module.exports = async function handler(req, res) {
       return send(res, 200, await chatView(store, room, c, id));
     }
     if (action === 'reset') {
+      // сбросить может только участник комнаты (чужие по ссылке не сотрут чужую игру)
+      const s0 = await load(store, room);
+      if (s0.players.length && !s0.players.some((p) => p.id === id)) return send(res, 403, { error: 'NOT_PLAYER' });
       await store.reset(room);
       return send(res, 200, view(room, await load(store, room), id, store));
     }

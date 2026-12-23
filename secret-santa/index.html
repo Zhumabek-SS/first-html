@@ -366,7 +366,9 @@
     <!-- форма имени -->
     <section class="card" id="joinCard">
       <h3>Как тебя зовут?</h3>
+      <p class="sub" id="restoreNote" hidden>♻️ Восстанавливаем прошлую игру. Впиши своё имя как раньше и кого ты жаришь (это было написано у тебя на экране).</p>
       <input id="nameInput" maxlength="20" placeholder="Например, Маша" autocomplete="off" autocapitalize="words" enterkeyhint="done" />
+      <input id="targetInput" maxlength="20" placeholder="Кого ты жаришь? (имя)" autocomplete="off" autocapitalize="words" enterkeyhint="done" hidden />
       <button class="btn" id="btnJoin">Я в деле! 🎅</button>
     </section>
 
@@ -387,6 +389,7 @@
       <div id="resultBox" hidden>
         <p class="roast">🔥 Ты жаришь</p>
         <div class="result" id="resultName"></div>
+        <p class="warn" id="targetWarn" hidden></p>
         <p class="sub roast-sub">Тайно готовь подарок. Нажми на имя, чтобы спрятать от чужих глаз 🤫</p>
       </div>
       <button class="btn ghost" id="btnReplay" hidden>🐧 Погонять пингвинов ещё раз</button>
