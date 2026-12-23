@@ -287,7 +287,10 @@
     }
 
     /* ---------- анонимный чат ---------- */
-    #chatCard { gap: 10px; }
+    #chatCard { display: flex; flex-direction: column; gap: 16px; }
+    .card.chat { gap: 10px; }
+    .card.kid-chat { border-color: rgba(46,230,176,.45); }
+    .card.santa-chat { border-color: rgba(255,209,102,.5); }
     .tabs { display: flex; gap: 6px; background: rgba(0,0,0,.25); padding: 4px; border-radius: 14px; }
     .tab { flex: 1; appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 700;
       padding: 10px 6px; border-radius: 11px; cursor: pointer; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -410,19 +413,28 @@
     </section>
 
     <!-- анонимный чат -->
-    <section class="card" id="chatCard" hidden>
-      <h3>💌 Анонимный чат</h3>
-      <p class="chat-hint" id="chatHint"></p>
-      <div class="msgs" id="msgs"></div>
-      <div class="to-row">Кому:
-        <button class="to on" id="toKid">🎁 <span id="toKidName">…</span></button>
-        <button class="to" id="toSanta">🎅 Моему Санте</button>
-      </div>
-      <div class="chat-input">
-        <textarea id="chatText" rows="1" maxlength="500" placeholder="Напиши сообщение…" enterkeyhint="send"></textarea>
-        <button id="chatSend" aria-label="Отправить">➤</button>
-      </div>
-    </section>
+    <!-- анонимные чаты: два отдельных -->
+    <div id="chatCard" hidden>
+      <section class="card chat kid-chat">
+        <h3>🎁 Чат с <span class="kidName">…</span></h3>
+        <p class="chat-hint">Ты его Тайный Санта. Он видит тебя как «🎅 Тайный Санта» и не знает, что это ты 🤫</p>
+        <div class="msgs" id="msgsKid"></div>
+        <div class="chat-input">
+          <textarea id="textKid" rows="1" maxlength="500" placeholder="Сообщение…" enterkeyhint="send"></textarea>
+          <button id="sendKid" aria-label="Отправить">➤</button>
+        </div>
+      </section>
+      <section class="card chat santa-chat">
+        <h3>🎅 Чат с моим Тайным Сантой</h3>
+        <p class="chat-hint">Здесь тебе пишет тот, кто жарит тебя. Кто он — секрет. Расскажи, что хочешь получить 🎁</p>
+        <div class="msgs" id="msgsSanta"></div>
+        <div class="chat-input">
+          <textarea id="textSanta" rows="1" maxlength="500" placeholder="Сообщение моему Санте…" enterkeyhint="send"></textarea>
+          <button id="sendSanta" aria-label="Отправить">➤</button>
+        </div>
+      </section>
+      <p class="chat-hint">Уведомлений на телефон нет: ✓✓ появится, когда собеседник откроет сайт.</p>
+    </div>
 
     <button class="btn ghost" id="btnShare">📨 Отправить ссылку друзьям</button>
     <button class="btn ghost" id="btnDemo">🧪 Попробовать игру (тест, без жеребьёвки)</button>
