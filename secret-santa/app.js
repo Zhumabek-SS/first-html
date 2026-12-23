@@ -150,32 +150,25 @@ function render(s) {
   renderChatMeta(s);
 }
 
-// ---------- анонимный чат ----------
-// «kid» — тот, кого ты жаришь (ты его тайный Санта), «santa» — твой тайный Санта (кто он — неизвестно).
-let chatTab = 'kid';
+// ---------- анонимный чат (одна общая лента) ----------
+// В ленте две переписки: с тем, кого ты жаришь («kid», ты для него — Тайный Санта),
+// и с твоим Тайным Сантой («santa», кто он — неизвестно). Кому писать — переключатель над полем.
+let chatTo = 'kid';
+let chatToTouched = false;
 let chatData = null;
-const chatLoaded = { kid: -1, santa: -1 };
+let chatLoaded = -1;
 let chatBusy = false;
-const seenKey = (t) => `ss_seen_${room}_${(S && S.chat && S.chat.id) || ''}_${t}`;
-const seen = (t) => Number(localStorage.getItem(seenKey(t)) || 0);
-const markSeen = (t, n) => localStorage.setItem(seenKey(t), String(n));
+const seenKey = () => `ss_seen_${room}_${(S && S.chat && S.chat.id) || ''}_all`;
+const seen = () => Number(localStorage.getItem(seenKey()) || 0);
+const markSeen = (n) => localStorage.setItem(seenKey(), String(n));
+const chatTotal = (c) => c.kid + c.santa;
 
 function renderChatMeta(s) {
   const on = !!(s.drawn && s.joined && s.chat);
   $('chatCard').hidden = !on;
   if (!on) return;
-  for (const t of ['kid', 'santa']) {
-    const unread = t === chatTab ? 0 : Math.max(0, s.chat[t] - seen(t));
-    const b = $(t === 'kid' ? 'bdKid' : 'bdSanta');
-    b.hidden = !unread;
-    b.textContent = unread > 9 ? '9+' : unread;
-  }
-  // новое письмо от Санты — заметное уведомление
-  if (chatTab !== 'santa' && s.chat.santa > seen('santa') && s.chat.santa !== renderChatMeta.lastSanta && renderChatMeta.lastSanta !== undefined) {
-    toast('🎅 Тайный Санта написал тебе! Открой вкладку «Мой Санта»');
-  }
-  renderChatMeta.lastSanta = s.chat.santa;
-  if (s.chat[chatTab] !== chatLoaded[chatTab]) loadChat();
+  const total = chatTotal(s.chat);
+  if (total !== chatLoaded) loadChat();
 }
 
 function fmtTime(ts) {
@@ -184,53 +177,72 @@ function fmtTime(ts) {
   return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString('ru', { day: 'numeric', month: 'short' }) + ', ' + hm;
 }
 
+function setChatTo(t, byUser) {
+  chatTo = t;
+  if (byUser) chatToTouched = true;
+  $('toKid').classList.toggle('on', t === 'kid');
+  $('toSanta').classList.toggle('on', t === 'santa');
+  if (chatData) $('chatText').placeholder = t === 'kid' ? `Сообщение для: ${chatData.kid.name} (анонимно)` : 'Сообщение твоему Тайному Санте…';
+}
+
 function drawChat() {
   if (!chatData) return;
   const kidName = chatData.kid.name;
-  $('tabKidName').textContent = kidName;
-  $('tabKid').classList.toggle('on', chatTab === 'kid');
-  $('tabSanta').classList.toggle('on', chatTab === 'santa');
-  $('chatHint').textContent = chatTab === 'kid'
-    ? `Ты Тайный Санта для: ${kidName}. Пиши смело — вместо твоего имени будет «🎅 Тайный Санта». Спроси, что подарить!`
-    : 'Здесь пишет твой Тайный Санта. Кто это — секрет 🤫 Расскажи ему, что хочешь получить!';
-  $('chatText').placeholder = chatTab === 'kid' ? `Сообщение для: ${kidName}` : 'Мои пожелания…';
-  const list = chatData[chatTab].msgs;
+  $('toKidName').textContent = kidName;
+  $('chatHint').textContent = `Ты Тайный Санта для: ${kidName} — он видит тебя как «🎅 Тайный Санта». А твой собственный Санта пишет тебе здесь же, кто он — секрет 🤫`;
+  const list = [
+    ...chatData.kid.msgs.map((m) => ({ ...m, with: 'kid' })),
+    ...chatData.santa.msgs.map((m) => ({ ...m, with: 'santa' })),
+  ].sort((a, b) => a.ts - b.ts);
+  // отвечаем тому, кто написал последним (при первой загрузке и при новом входящем),
+  // если ты сам не выбрал получателя и сейчас ничего не набираешь
+  const last = [...list].reverse().find((m) => !m.me);
+  const lastKey = last ? last.with + last.ts : '';
+  if (last && lastKey !== drawChat.lastIn && (!chatToTouched || !$('chatText').value.trim())) { chatToTouched = false; setChatTo(last.with); }
+  else setChatTo(chatTo);
+  drawChat.lastIn = lastKey;
   const box = $('msgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.innerHTML = '';
   if (!list.length) {
     const e = document.createElement('div');
     e.className = 'empty';
-    e.textContent = chatTab === 'kid' ? `Напиши первым — ${kidName} не узнает, что это ты 🤫` : 'Санта пока молчит. Напиши свои пожелания первым! 🎁';
+    e.textContent = `Пока тихо. Напиши первым: спроси ${kidName}, что подарить, или расскажи своему Санте, что хочешь сам 🎁`;
     box.appendChild(e);
   }
   for (const m of list) {
     const el = document.createElement('div');
-    el.className = 'msg' + (m.me ? ' me' : '');
-    if (!m.me) {
-      const w = document.createElement('b');
-      w.className = 'who';
-      w.textContent = chatTab === 'kid' ? kidName : '🎅 Тайный Санта';
-      el.appendChild(w);
-    }
+    el.className = 'msg' + (m.me ? ' me' : '') + (!m.me && m.with === 'santa' ? ' from-santa' : '');
+    const w = document.createElement('b');
+    w.className = 'who';
+    w.textContent = m.me ? (m.with === 'kid' ? `ты → ${kidName}` : 'ты → 🎅 Тайному Санте') : m.with === 'kid' ? kidName : '🎅 Тайный Санта';
+    el.appendChild(w);
     el.appendChild(document.createTextNode(m.text));
     const tm = document.createElement('span');
     tm.className = 'tm';
     tm.textContent = fmtTime(m.ts);
     el.appendChild(tm);
+    // нажал на чужое сообщение — отвечаешь именно ему
+    if (!m.me) el.onclick = () => { setChatTo(m.with, true); $('chatText').focus(); };
     box.appendChild(el);
   }
   if (atBottom || drawChat.force) box.scrollTop = box.scrollHeight;
   drawChat.force = false;
 }
 
-function applyChat(d) {
+function applyChat(d, mine) {
+  const total = d.kid.msgs.length + d.santa.msgs.length;
+  const incoming = d.kid.msgs.filter((m) => !m.me).length + d.santa.msgs.filter((m) => !m.me).length;
+  if (!mine && applyChat.lastIn !== undefined && incoming > applyChat.lastIn) {
+    toast('💌 Новое сообщение в анонимном чате');
+    drawChat.force = true;
+  }
+  applyChat.lastIn = incoming;
   chatData = d;
-  for (const t of ['kid', 'santa']) chatLoaded[t] = d[t].msgs.length;
-  markSeen(chatTab, chatLoaded[chatTab]);
-  if (S && S.chat) { S.chat.kid = chatLoaded.kid; S.chat.santa = chatLoaded.santa; }
+  chatLoaded = total;
+  markSeen(total);
+  if (S && S.chat) { S.chat.kid = d.kid.msgs.length; S.chat.santa = d.santa.msgs.length; }
   drawChat();
-  if (S) renderChatMeta(S);
 }
 
 async function loadChat() {
@@ -241,14 +253,8 @@ async function loadChat() {
   finally { chatBusy = false; }
 }
 
-function switchTab(t) {
-  chatTab = t;
-  drawChat.force = true;
-  if (chatData) { markSeen(t, chatData[t].msgs.length); drawChat(); }
-  if (S) renderChatMeta(S);
-}
-$('tabKid').onclick = () => switchTab('kid');
-$('tabSanta').onclick = () => switchTab('santa');
+$('toKid').onclick = () => setChatTo('kid', true);
+$('toSanta').onclick = () => setChatTo('santa', true);
 
 async function sendChat() {
   const ta = $('chatText');
@@ -256,11 +262,11 @@ async function sendChat() {
   if (!text) return;
   $('chatSend').disabled = true;
   try {
-    const d = await api('POST', { action: 'send', to: chatTab, text });
+    const d = await api('POST', { action: 'send', to: chatTo, text });
     ta.value = '';
     autoGrow();
     drawChat.force = true;
-    applyChat(d);
+    applyChat(d, true);
   } catch (e) { toast(errText(e)); }
   finally { $('chatSend').disabled = false; }
 }
@@ -318,7 +324,7 @@ async function findMyRoom() {
     if (!r) return;
     room = r;
     history.replaceState(null, '', `?room=${room}`);
-    myTarget = null; lastCount = -1; chatData = null; chatLoaded.kid = chatLoaded.santa = -1;
+    myTarget = null; lastCount = -1; chatData = null; chatLoaded = -1;
     toast('Нашли твою комнату 🎄');
     refresh();
   } catch (e) {}
@@ -364,7 +370,7 @@ $('btnNewRoom').onclick = () => {
   const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
   room = 'santa-' + Array.from(crypto.getRandomValues(new Uint8Array(5)), (x) => abc[x % abc.length]).join('');
   history.replaceState(null, '', `?room=${room}`);
-  myTarget = null; lastCount = -1; chatData = null; chatLoaded.kid = chatLoaded.santa = -1;
+  myTarget = null; lastCount = -1; chatData = null; chatLoaded = -1;
   refresh();
   share();
 };
@@ -374,7 +380,7 @@ $('btnReset').onclick = async () => {
     const w = prompt('Жеребьёвка уже прошла. Сброс удалит её у ВСЕХ, и придётся записываться заново.\nЧтобы подтвердить, напиши: СБРОС');
     if ((w || '').trim().toUpperCase() !== 'СБРОС') return;
   } else if (!confirm('Сбросить игру для ВСЕХ? Имена удалятся.')) return;
-  try { myTarget = null; chatData = null; chatLoaded.kid = chatLoaded.santa = -1; render(await api('POST', { action: 'reset' })); toast('Игра сброшена'); }
+  try { myTarget = null; chatData = null; chatLoaded = -1; render(await api('POST', { action: 'reset' })); toast('Игра сброшена'); }
   catch (e) { toast(errText(e)); }
 };
 

@@ -303,6 +303,14 @@
     .msg.me { align-self: flex-end; background: linear-gradient(180deg, #e63946, #b5162b); border-bottom-left-radius: 15px; border-bottom-right-radius: 5px; }
     .msg .who { display: block; font-size: 12px; font-weight: 800; color: var(--gold); margin-bottom: 2px; }
     .msg .tm { display: block; font-size: 10px; opacity: .6; text-align: right; margin-top: 2px; }
+    .msg { cursor: default; }
+    .msg.from-santa { background: rgba(255,209,102,.16); border: 1px solid rgba(255,209,102,.35); cursor: pointer; }
+    .msg:not(.me):not(.from-santa) { cursor: pointer; }
+    .msg.me .who { color: rgba(255,255,255,.75); font-weight: 600; }
+    .to-row { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+    .to { appearance: none; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 700;
+      padding: 7px 12px; border-radius: 999px; cursor: pointer; }
+    .to.on { background: var(--gold); border-color: var(--gold); color: #3a2a00; }
     .chat-input { display: flex; gap: 8px; align-items: flex-end; }
     .chat-input textarea { flex: 1; font: inherit; font-size: 16px; padding: 11px 13px; border-radius: 14px; color: #fff; resize: none; max-height: 120px;
       background: rgba(0,0,0,.28); border: 2px solid var(--line); outline: none; }
@@ -402,12 +410,12 @@
     <!-- анонимный чат -->
     <section class="card" id="chatCard" hidden>
       <h3>💌 Анонимный чат</h3>
-      <div class="tabs">
-        <button class="tab on" id="tabKid">🎁 <span id="tabKidName">…</span><i class="badge" id="bdKid" hidden></i></button>
-        <button class="tab" id="tabSanta">🎅 Мой Санта<i class="badge" id="bdSanta" hidden></i></button>
-      </div>
       <p class="chat-hint" id="chatHint"></p>
       <div class="msgs" id="msgs"></div>
+      <div class="to-row">Кому:
+        <button class="to on" id="toKid">🎁 <span id="toKidName">…</span></button>
+        <button class="to" id="toSanta">🎅 Моему Санте</button>
+      </div>
       <div class="chat-input">
         <textarea id="chatText" rows="1" maxlength="500" placeholder="Напиши сообщение…" enterkeyhint="send"></textarea>
         <button id="chatSend" aria-label="Отправить">➤</button>
