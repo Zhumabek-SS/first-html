@@ -169,6 +169,10 @@ function renderChatMeta(s) {
   if (!on) return;
   const total = chatTotal(s.chat);
   if (total !== chatLoaded) loadChat();
+  else if (chatData && s.chat.read && JSON.stringify(s.chat.read) !== JSON.stringify(chatData.read)) {
+    chatData.read = s.chat.read; // собеседник открыл чат — обновить галочки
+    drawChat();
+  }
 }
 
 function fmtTime(ts) {
@@ -189,7 +193,7 @@ function drawChat() {
   if (!chatData) return;
   const kidName = chatData.kid.name;
   $('toKidName').textContent = kidName;
-  $('chatHint').textContent = `Ты Тайный Санта для: ${kidName} — он видит тебя как «🎅 Тайный Санта». А твой собственный Санта пишет тебе здесь же, кто он — секрет 🤫`;
+  $('chatHint').textContent = `Ты Тайный Санта для: ${kidName} — он видит тебя как «🎅 Тайный Санта». А твой собственный Санта пишет тебе здесь же, кто он — секрет 🤫 Уведомлений на телефон нет: ✓✓ появится, когда собеседник откроет сайт.`;
   const list = [
     ...chatData.kid.msgs.map((m) => ({ ...m, with: 'kid' })),
     ...chatData.santa.msgs.map((m) => ({ ...m, with: 'santa' })),
@@ -221,6 +225,14 @@ function drawChat() {
     const tm = document.createElement('span');
     tm.className = 'tm';
     tm.textContent = fmtTime(m.ts);
+    if (m.me) {
+      const r = (chatData.read || {})[m.with] || 0;
+      const ok = r >= m.ts;
+      const ck = document.createElement('span');
+      ck.className = 'ck' + (ok ? ' read' : '');
+      ck.textContent = ok ? ' ✓✓ прочитано' : ' ✓ отправлено';
+      tm.appendChild(ck);
+    }
     el.appendChild(tm);
     // нажал на чужое сообщение — отвечаешь именно ему
     if (!m.me) el.onclick = () => { setChatTo(m.with, true); $('chatText').focus(); };

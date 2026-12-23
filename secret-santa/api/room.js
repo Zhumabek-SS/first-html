@@ -78,6 +78,7 @@ const CK = {
   i: (dk, h) => `c:${dk}:i:${h}`, // ящик подопечного (ключ — хеш подопечного)
   m: (dk, t) => `c:${dk}:m:${t}`, // сообщения треда
   p: (dk, h) => `c:${dk}:p:${h}`, // письма подопечного, написанные до того, как санта зашёл
+  r: (dk, t, role) => `c:${dk}:r:${t}:${role}`, // когда сторона треда последний раз открывала чат
   t: (dk, h) => `c:${dk}:t:${h}`, // вычисленная цель игрока, который не проходил игру (зашифрована для него)
 };
 function enc(key, obj) {
@@ -145,6 +146,17 @@ async function readMsgs(store, room, key, mine) {
     .sort((a, b) => a.ts - b.ts);
 }
 
+// Отметки «прочитано»: когда собеседник последний раз открывал чат (только время, без имён).
+async function markRead(store, room, c) {
+  const now = String(Date.now());
+  await store.put(room, CK.r(c.dk, c.toKid.t, 's'), now);
+  if (c.fromSanta) await store.put(room, CK.r(c.dk, c.fromSanta.t, 'k'), now);
+}
+async function readState(store, room, c) {
+  const [kid, santa] = await store.getMany(room, [CK.r(c.dk, c.toKid.t, 'k'), c.fromSanta ? CK.r(c.dk, c.fromSanta.t, 's') : CK.r(c.dk, 'none', 's')]);
+  return { kid: Number(kid) || 0, santa: c.fromSanta ? Number(santa) || 0 : -1 };
+}
+
 async function chatView(store, room, c, id) {
   const kid = await readMsgs(store, room, CK.m(c.dk, c.toKid.t), { key: c.toKid.key, role: 's' });
   let santa;
@@ -153,7 +165,7 @@ async function chatView(store, room, c, id) {
     const pk = pendKey(c.dk, id);
     santa = (await store.range(room, CK.p(c.dk, id))).map((x) => dec(pk, x)).filter(Boolean).map((m) => ({ me: true, text: m.x, ts: m.ts }));
   }
-  return { kid: { name: c.kidName, msgs: kid }, santa: { msgs: santa } };
+  return { kid: { name: c.kidName, msgs: kid }, santa: { msgs: santa }, read: await readState(store, room, c) };
 }
 
 function parsePlayers(raw) {
@@ -276,7 +288,7 @@ module.exports = async function handler(req, res) {
       else if (c) {
         const keys = [CK.m(c.dk, c.toKid.t), c.fromSanta ? CK.m(c.dk, c.fromSanta.t) : CK.p(c.dk, id)];
         const [a, b] = await store.lens(room, keys);
-        v.chat = { kid: a, santa: b, id: c.dk };
+        v.chat = { kid: a, santa: b, id: c.dk, read: await readState(store, room, c) };
       }
       return send(res, 200, v);
     }
@@ -342,6 +354,7 @@ module.exports = async function handler(req, res) {
           else await store.push(room, CK.p(c.dk, id), enc(pendKey(c.dk, id), { r: 'k', x: text, ts }));
         } else return send(res, 400, { error: 'TO' });
       }
+      await markRead(store, room, c);
       return send(res, 200, await chatView(store, room, c, id));
     }
     if (action === 'reset') {
