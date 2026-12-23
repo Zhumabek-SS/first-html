@@ -215,21 +215,35 @@ async function myBox(store, room, s, id, info = {}) {
   if (!me) return null;
   if (me.tb !== UNKNOWN) return me.tb;
   const dk = dkOf(s);
-  const [stored] = await store.getMany(room, [CK.t(dk, id)]);
-  if (stored) return stored;
-  const others = s.players.filter((p) => p.id !== id);
-  const n = others.length;
-  const r = await store.getMany(room, [...others.map((o) => CK.o(dk, o.id)), ...others.map((o) => CK.i(dk, o.id)), ...others.map((o) => CK.b(dk, o.id))]);
-  // что мешает (только имена игроков и причина — без пар «кто кого»)
+  // одна общая запись на всех «не знающих» — чтобы их цели были согласованы между собой
+  const [allRaw] = await store.getMany(room, [CK.t(dk, 'all')]);
+  if (allRaw) return JSON.parse(allRaw)[id] || null;
+  const known = s.players.filter((p) => p.tb !== UNKNOWN);
+  const unknowns = s.players.filter((p) => p.tb === UNKNOWN);
+  const n = known.length, m = s.players.length;
+  const r = await store.getMany(room, [...known.map((o) => CK.o(dk, o.id)), ...s.players.map((o) => CK.i(dk, o.id)), ...known.map((o) => CK.b(dk, o.id))]);
+  // что мешает (только имена и причина — без пар «кто кого»)
   info.total = n;
-  info.ready = others.filter((o, i) => r[i]).length;
-  info.unknown = others.filter((o) => o.tb === UNKNOWN).map((o) => o.name); // тоже отметили «не проходил»
-  info.bad = others.filter((o, i) => !r[i] && o.tb !== UNKNOWN && r[2 * n + i]).map((o) => o.name); // имя цели не найдено / дубль
-  info.away = others.filter((o, i) => !r[i] && o.tb !== UNKNOWN && !r[2 * n + i]).map((o) => o.name); // ещё не открывали сайт
-  if (info.unknown.length || info.ready < n) return null;
-  const free = others.filter((o, i) => !r[n + i]);
-  if (free.length !== 1) { info.mismatch = true; return null; }
-  return store.setNX(room, CK.t(dk, id), seal(me.pub, free[0].name));
+  info.ready = known.filter((o, i) => r[i]).length;
+  info.unknown = [];
+  info.bad = known.filter((o, i) => !r[i] && r[n + m + i]).map((o) => o.name);
+  info.away = known.filter((o, i) => !r[i] && !r[n + m + i]).map((o) => o.name);
+  if (info.ready < n) return null;
+  // кого ещё никто не жарит — их и раздаём «не знающим» (никто не жарит сам себя)
+  const free = s.players.filter((o, i) => !r[n + i]);
+  if (free.length !== unknowns.length) { info.mismatch = true; return null; }
+  const perms = [];
+  const walk = (i, used, acc) => {
+    if (i === unknowns.length) return perms.push([...acc]);
+    free.forEach((f, j) => { if (!used[j] && f.id !== unknowns[i].id) { used[j] = true; acc.push(f); walk(i + 1, used, acc); acc.pop(); used[j] = false; } });
+  };
+  walk(0, [], []);
+  if (!perms.length) { info.mismatch = true; return null; }
+  const pick = perms[crypto.randomInt(perms.length)];
+  const all = {};
+  unknowns.forEach((u, i) => (all[u.id] = seal(u.pub, pick[i].name)));
+  const saved = await store.setNX(room, CK.t(dk, 'all'), JSON.stringify(all));
+  return JSON.parse(saved)[id] || null;
 }
 const drawKey = (s) => (s.draw ? JSON.stringify(s.draw) : 'r:' + s.players.map((p) => p.tb).join(','));
 
