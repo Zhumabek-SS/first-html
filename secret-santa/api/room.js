@@ -73,6 +73,7 @@ function unseal(id, box) {
 // Сообщения в базе — AES-GCM шифротекст ключом треда.
 const TEXT_MAX = 500;
 const PIN_RE = /^\d{4,8}$/;
+const DEFAULT_PIN = '0000';
 const pinKey = (pin, salt) => crypto.scryptSync(pin, salt, 32, { N: 16384, r: 8, p: 1 });
 const dkOf = (s) => crypto.createHash('sha256').update(drawKey(s)).digest('hex').slice(0, 12);
 const CK = {
@@ -285,13 +286,22 @@ module.exports = async function handler(req, res) {
 
     if (req.method === 'GET') {
       const s = await load(store, room);
-      if (s.players.some((p) => p.id === id)) s.pins = { [id]: !!(await store.getMany(room, ['k:' + id]))[0] };
-      const v = view(room, s, id, store);
-      // счётчики сообщений для значков «новое»
-      if (isPending(s, id) && !s.revealed[id]) {
-        const info = {};
-        if (!(await myBox(store, room, s, id, info))) v.waitOthers = { ready: 0, total: MAX - 1, ...info };
+      if (s.players.some((p) => p.id === id)) {
+        // по просьбе организатора: у всех PIN по умолчанию 0000 (ставится при первом заходе с устройства игрока)
+        if (!(await store.getMany(room, ['k:' + id]))[0]) {
+          const salt = crypto.randomBytes(16);
+          await store.put(room, 'k:' + id, salt.toString('base64') + '|' + enc(pinKey(DEFAULT_PIN, salt), { id: rawId }));
+        }
+        s.pins = { [id]: true };
       }
+      // кто не проходил игру — цель показывается сразу, как только её можно вычислить (без игры)
+      let info = null;
+      if (isPending(s, id) && !s.revealed[id]) {
+        info = {};
+        if (await myBox(store, room, s, id, info)) { await store.reveal(room, id); s.revealed[id] = '1'; info = null; }
+      }
+      const v = view(room, s, id, store);
+      if (info) v.waitOthers = { ready: 0, total: MAX - 1, ...info };
       const c = await chatCtx(store, room, s, id, rawId);
       if (c && c.err) v.chatErr = c.err;
       else if (c) {

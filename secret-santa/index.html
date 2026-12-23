@@ -402,7 +402,7 @@
         <p class="sub">🔐 Придумай PIN из 4–8 цифр — с ним ты войдёшь с любого телефона или браузера</p>
         <div class="pin-row"><input id="pinNew" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN" autocomplete="new-password" /><button class="btn green" id="btnPin">Сохранить</button></div>
       </div>
-      <p class="sub" id="pinOk" hidden>🔐 PIN задан: можно входить с любого устройства. <button class="link" id="btnPinChange">Сменить PIN</button></p>
+      <p class="sub" id="pinOk" hidden>🔐 Вход с другого телефона: выбери имя, PIN 0000. <button class="link" id="btnPinChange">Сменить PIN</button></p>
       <button class="btn ghost" id="btnDevice">📱 Открыть меня на другом устройстве</button>
       <button class="link" id="btnLeave">Изменить имя</button>
     </section>
@@ -410,11 +410,11 @@
     <!-- вход с другого устройства -->
     <section class="card" id="loginCard" hidden>
       <h3>Уже записан(а) с другого телефона или браузера?</h3>
-      <p class="sub">Выбери своё имя и введи свой PIN</p>
+      <p class="sub">Выбери своё имя. PIN у всех: <b>0000</b></p>
       <select id="loginName"></select>
-      <input id="loginPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN" autocomplete="current-password" />
+      <input id="loginPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN" value="0000" autocomplete="current-password" />
       <button class="btn green" id="btnLogin">Войти 🔑</button>
-      <p class="sub" style="font-size:13px">Нет PIN? Открой сайт там, где записывался, и задай его в блоке «Ты в игре как…».</p>
+      <p class="sub" style="font-size:13px">Не пускает? Значит, ты ещё ни разу не открывал сайт там, где записывался: открой его там один раз.</p>
     </section>
 
     <div class="warn" id="storageWarn" hidden>⚠️ База данных не подключена: записи могут теряться. Подключи Upstash Redis в Vercel (Storage) и сделай Redeploy.<br><small id="storageHint" style="font-weight:400;opacity:.85"></small></div>

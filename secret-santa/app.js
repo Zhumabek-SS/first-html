@@ -57,7 +57,7 @@ const ERR = {
   PIN: 'PIN — от 4 до 8 цифр',
   BAD_PIN: 'Неверный PIN',
   LOCKED: 'Слишком много попыток. Подожди 15 минут',
-  NO_PIN: 'Этот игрок ещё не задал PIN. Задай его там, где записывался (блок «Ты в игре как…»)',
+  NO_PIN: 'Этот игрок ещё ни разу не открывал сайт там, где записывался. Пусть откроет — и PIN 0000 заработает',
   NO_NAME: 'Такого имени нет в этой комнате',
   SERVER: 'Ошибка сервера, попробуй ещё раз',
 };
@@ -115,7 +115,7 @@ function render(s) {
   if (s.joined) localStorage.setItem('ss_room', room);
   // PIN и вход с другого устройства
   if (s.hasPin !== undefined) knownPin = s.hasPin; // в ответах на действия этого поля нет — помним последнее
-  $('pinSet').hidden = !(s.joined && (knownPin === false || pinChanging));
+  $('pinSet').hidden = !(s.joined && pinChanging);
   $('pinOk').hidden = !(s.joined && knownPin === true && !pinChanging);
   $('loginCard').hidden = s.joined || !s.players.length;
   if (!s.joined) {
